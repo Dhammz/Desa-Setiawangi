@@ -7,6 +7,15 @@
     "node": ">=24.5.0"
   },
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node backend/server.mjs",
+    "migrate:vercel": "node scripts/migrate-to-vercel.mjs",
+    "admin:reset": "node scripts/reset-admin-password.mjs"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.9.0",
+    "pg": "^8.23.1"
+  },
+  "overrides": {
+    "zod": "^4.6.6"
   }
 }

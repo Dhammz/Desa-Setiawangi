@@ -5,12 +5,17 @@ import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { Pool } from 'pg';
+import { put as putBlob } from '@vercel/blob';
+import { handleUpload as handleBlobUpload } from '@vercel/blob/client';
 
-const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(SERVER_DIR, '..');
+const WEB_DIR = path.join(ROOT, 'web');
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || path.join(DATA_DIR, 'uploads'));
 const DB_PATH = path.join(DATA_DIR, 'desa.sqlite');
-const HOST = process.env.HOST || '127.0.0.1';
+const HOST = process.env.HOST || (process.env.VERCEL ? '0.0.0.0' : '127.0.0.1');
 const PORT = Number(process.env.PORT || 8000);
 const SESSION_MAX_AGE = 12 * 60 * 60 * 1000;
 const MAX_JSON_BYTES = 256 * 1024;
@@ -18,18 +23,50 @@ const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 const SESSION_COOKIE = 'desa_session';
 const roles = new Set(['super_admin', 'content_admin', 'editor', 'service_officer']);
-const sessions = new Map();
 const loginAttempts = new Map();
+const usePostgres = Boolean(process.env.DATABASE_URL);
+
+if (process.env.VERCEL === '1' && !usePostgres) throw new Error('DATABASE_URL wajib diatur untuk deploy Vercel.');
+if (process.env.VERCEL === '1' && !process.env.BLOB_READ_WRITE_TOKEN) throw new Error('BLOB_READ_WRITE_TOKEN wajib diatur untuk deploy Vercel.');
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-await mkdir(DATA_DIR, { recursive: true });
-await mkdir(UPLOAD_DIR, { recursive: true });
+if (!usePostgres) {
+  await mkdir(DATA_DIR, { recursive: true });
+  await mkdir(UPLOAD_DIR, { recursive: true });
+}
 
-const db = new DatabaseSync(DB_PATH, { timeout: 5000 });
-db.exec(`
+const pgPool = usePostgres ? new Pool({ connectionString: process.env.DATABASE_URL, max: 5 }) : null;
+const sqliteDb = usePostgres ? null : new DatabaseSync(DB_PATH, { timeout: 5000 });
+
+function postgresSql(sql) {
+  let index = 0;
+  let result = sql.replace(/\?/g, () => `$${++index}`);
+  if (/^\s*INSERT OR IGNORE INTO/i.test(result)) result = result.replace(/^\s*INSERT OR IGNORE INTO/i, 'INSERT INTO').trimEnd() + ' ON CONFLICT DO NOTHING';
+  return result;
+}
+
+const db = {
+  prepare(sql) {
+    return {
+      all: async (...params) => usePostgres ? (await pgPool.query(postgresSql(sql), params)).rows : sqliteDb.prepare(sql).all(...params),
+      get: async (...params) => usePostgres ? (await pgPool.query(postgresSql(sql), params)).rows[0] : sqliteDb.prepare(sql).get(...params),
+      run: async (...params) => usePostgres ? pgPool.query(postgresSql(sql), params) : sqliteDb.prepare(sql).run(...params)
+    };
+  },
+  async exec(sql) {
+    if (usePostgres) return pgPool.query(sql.replace(/^\s*PRAGMA[^;]*;/gim, ''));
+    return sqliteDb.exec(sql);
+  },
+  async close() {
+    if (usePostgres) return pgPool.end();
+    return sqliteDb.close();
+  }
+};
+
+await db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS users (
@@ -86,10 +123,17 @@ db.exec(`
     id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL,
     entity_type TEXT NOT NULL, entity_id TEXT, created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    csrf TEXT NOT NULL, expires_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS login_attempts (
+    ip TEXT PRIMARY KEY, count INTEGER NOT NULL, until_at BIGINT NOT NULL
+  );
 `);
 
 const nowIso = () => new Date().toISOString();
-const countUsers = () => db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
+const countUsers = async () => Number((await db.prepare('SELECT COUNT(*) AS count FROM users').get()).count);
 
 function hashPassword(password) {
   const salt = randomBytes(16);
@@ -111,7 +155,7 @@ function verifyPassword(password, stored) {
 
 const DUMMY_PASSWORD_HASH = hashPassword(randomBytes(24).toString('hex'));
 
-function createUser({ name, username, password, role = 'super_admin' }) {
+async function createUser({ name, username, password, role = 'super_admin' }) {
   const normalizedUsername = String(username || '').trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,40}$/.test(normalizedUsername)) throw new HttpError(400, 'Nama pengguna harus 3–40 karakter (huruf, angka, titik, garis bawah, atau tanda hubung).');
   if (String(password || '').length < 14 || String(password).length > 256) throw new HttpError(400, 'Kata sandi harus memiliki 14–256 karakter.');
@@ -120,63 +164,68 @@ function createUser({ name, username, password, role = 'super_admin' }) {
     id: randomUUID(), name: String(name || '').trim().slice(0, 80) || normalizedUsername,
     username: normalizedUsername, role, created_at: nowIso()
   };
-  db.prepare('INSERT INTO users (id,name,username,password_hash,role,active,created_at) VALUES (?,?,?,?,?,1,?)')
+  await db.prepare('INSERT INTO users (id,name,username,password_hash,role,active,created_at) VALUES (?,?,?,?,?,1,?)')
     .run(user.id, user.name, user.username, hashPassword(password), role, user.created_at);
   return user;
 }
 
-function seedData() {
-  if (db.prepare('SELECT COUNT(*) AS count FROM posts').get().count === 0) {
+async function seedData() {
+  if (Number((await db.prepare('SELECT COUNT(*) AS count FROM posts').get()).count) === 0) {
     const seedPosts = [
       ['sambut-musim-tanam', 'Gotong royong, cara sederhana menjaga kebersamaan', 'Berita', '2026-11-18', 'Warga berkumpul merawat lingkungan dan mempererat tali silaturahmi di sekitar desa.', 'Kebersamaan tumbuh dari hal-hal yang dilakukan bersama. Kegiatan warga seperti kerja bakti, musyawarah, dan saling membantu menjadi bagian penting dari kehidupan desa.\n\nCatatan ini merupakan contoh konten. Ganti dengan berita desa yang telah diverifikasi.', '/assets/berita-warga.jpg'],
       ['layanan-desa', 'Informasi persyaratan layanan kini lebih mudah ditemukan', 'Pengumuman', '2026-11-12', 'Kenali alur dan dokumen yang perlu disiapkan sebelum mengunjungi kantor desa.', 'Warga dapat membaca informasi persyaratan dan prosedur layanan melalui halaman Layanan. Hubungi kantor desa untuk memastikan persyaratan terbaru sebelum berkunjung.\n\nInformasi ini contoh dan harus disesuaikan dengan SOP resmi desa.', '/assets/potensi-alam.jpg'],
       ['potensi-lokal', 'Mengenal potensi lokal yang tumbuh dari desa', 'Berita', '2026-11-04', 'Alam, hasil bumi, dan karya warga menyimpan banyak cerita untuk dikenalkan.', 'Potensi desa hadir dalam berbagai bentuk: bentang alam, pertanian, budaya, hingga usaha warga. Artikel ini hanya contoh konten untuk template.', '/assets/potensi-pertanian.jpg']
     ];
-    const insert = db.prepare('INSERT INTO posts (id,title,slug,category,date,excerpt,body,image,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)');
-    for (const [id, title, category, date, excerpt, body, image] of seedPosts) insert.run(id, title, id, category, date, excerpt, body, image, 'published', nowIso());
+    const insert = db.prepare('INSERT OR IGNORE INTO posts (id,title,slug,category,date,excerpt,body,image,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)');
+    for (const [id, title, category, date, excerpt, body, image] of seedPosts) await insert.run(id, title, id, category, date, excerpt, body, image, 'published', nowIso());
   }
-  if (db.prepare('SELECT COUNT(*) AS count FROM events').get().count === 0) {
-    const insert = db.prepare('INSERT INTO events (id,name,date,type,location,description,status,updated_at) VALUES (?,?,?,?,?,?,?,?)');
-    [
+  if (Number((await db.prepare('SELECT COUNT(*) AS count FROM events').get()).count) === 0) {
+    const insert = db.prepare('INSERT OR IGNORE INTO events (id,name,date,type,location,description,status,updated_at) VALUES (?,?,?,?,?,?,?,?)');
+    const events = [
       ['warga-1', 'Musyawarah warga', '2026-12-18', 'Pertemuan warga · contoh agenda', '', '', 'published'],
       ['warga-2', 'Pasar karya lokal', '2026-12-22', 'Kegiatan masyarakat · contoh agenda', '', '', 'published'],
       ['warga-3', 'Kegiatan bersih lingkungan', '2027-01-05', 'Gotong royong · contoh agenda', '', '', 'published']
-    ].forEach((event) => insert.run(...event, nowIso()));
+    ];
+    for (const event of events) await insert.run(...event, nowIso());
   }
-  if (db.prepare('SELECT COUNT(*) AS count FROM services').get().count === 0) {
-    const insert = db.prepare('INSERT INTO services (id,name,description,requirements,procedure,service_hours,contact,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?)');
-    [
+  if (Number((await db.prepare('SELECT COUNT(*) AS count FROM services').get()).count) === 0) {
+    const insert = db.prepare('INSERT OR IGNORE INTO services (id,name,description,requirements,procedure,service_hours,contact,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?)');
+    const services = [
       ['surat-pengantar', 'Surat pengantar', 'Informasi layanan surat pengantar desa.', 'Syarat mengikuti ketentuan resmi desa.', 'Hubungi kantor desa untuk alur layanan.', '[Jam pelayanan resmi]', '[Kontak petugas]', 'published'],
       ['surat-keterangan', 'Surat keterangan', 'Informasi layanan surat keterangan.', 'Syarat mengikuti ketentuan resmi desa.', 'Hubungi kantor desa untuk alur layanan.', '[Jam pelayanan resmi]', '[Kontak petugas]', 'published'],
       ['administrasi-warga', 'Administrasi warga', 'Informasi administrasi warga.', 'Syarat mengikuti ketentuan resmi desa.', 'Hubungi kantor desa untuk alur layanan.', '[Jam pelayanan resmi]', '[Kontak petugas]', 'published']
-    ].forEach((service) => insert.run(...service, nowIso()));
+    ];
+    for (const service of services) await insert.run(...service, nowIso());
   }
-  if (db.prepare('SELECT COUNT(*) AS count FROM potentials').get().count === 0) {
-    const insert = db.prepare('INSERT INTO potentials (id,title,category,description,location,contact,image,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?)');
-    [
+  if (Number((await db.prepare('SELECT COUNT(*) AS count FROM potentials').get()).count) === 0) {
+    const insert = db.prepare('INSERT OR IGNORE INTO potentials (id,title,category,description,location,contact,image,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?)');
+    const potentials = [
       ['wisata-alam', 'Wisata alam', 'Wisata', 'Tambahkan informasi lokasi, fasilitas, dan akses wisata desa.', '[Lokasi potensi]', '[Kontak pengelola]', '/assets/potensi-wisata.jpg', 'published'],
       ['pertanian', 'Pertanian', 'Pertanian', 'Tambahkan cerita hasil bumi dan kelompok tani setempat.', '[Lokasi potensi]', '[Kontak pengelola]', '/assets/potensi-pertanian.jpg', 'published'],
       ['umkm', 'Karya warga & UMKM', 'UMKM', 'Tambahkan informasi produk dan kontak pelaku usaha.', '[Lokasi potensi]', '[Kontak pengelola]', '/assets/berita-warga.jpg', 'published']
-    ].forEach((item) => insert.run(...item, nowIso()));
+    ];
+    for (const item of potentials) await insert.run(...item, nowIso());
   }
-  if (db.prepare('SELECT COUNT(*) AS count FROM pages').get().count === 0) {
-    const insert = db.prepare('INSERT INTO pages (id,title,slug,category,content,status,updated_at) VALUES (?,?,?,?,?,?,?)');
-    [
+  if (Number((await db.prepare('SELECT COUNT(*) AS count FROM pages').get()).count) === 0) {
+    const insert = db.prepare('INSERT OR IGNORE INTO pages (id,title,slug,category,content,status,updated_at) VALUES (?,?,?,?,?,?,?)');
+    const pages = [
       ['sejarah', 'Sejarah desa', 'sejarah-desa', 'Profil', 'Tambahkan sejarah desa yang telah diverifikasi oleh pemerintah desa.', 'published'],
       ['visi-misi', 'Visi dan misi', 'visi-misi', 'Profil', 'Tambahkan visi dan misi resmi desa.', 'published'],
       ['geografi', 'Kondisi geografis', 'kondisi-geografis', 'Profil', 'Tambahkan kondisi dan batas wilayah yang telah diverifikasi.', 'published'],
       ['demografi', 'Demografi', 'demografi', 'Profil', 'Tambahkan ringkasan data demografi yang boleh dipublikasikan.', 'draft'],
       ['struktur-pemerintahan', 'Struktur pemerintahan', 'struktur-pemerintahan', 'Pemerintahan', 'Tambahkan nama, jabatan, dan lembaga pemerintahan desa yang telah disetujui untuk dipublikasikan.', 'published']
-    ].forEach((page) => insert.run(...page, nowIso()));
+    ];
+    for (const page of pages) await insert.run(...page, nowIso());
   }
-  if (db.prepare('SELECT COUNT(*) AS count FROM gallery').get().count === 0) {
-    const insert = db.prepare('INSERT INTO gallery (id,title,media_url,media_type,alt_text,status,updated_at) VALUES (?,?,?,?,?,?,?)');
-    [
+  if (Number((await db.prepare('SELECT COUNT(*) AS count FROM gallery').get()).count) === 0) {
+    const insert = db.prepare('INSERT OR IGNORE INTO gallery (id,title,media_url,media_type,alt_text,status,updated_at) VALUES (?,?,?,?,?,?,?)');
+    const gallery = [
       ['galeri-desa', 'Suasana desa', '/assets/galeri-desa.jpg', 'image', 'Pemandangan permukiman desa dengan latar persawahan, foto contoh', 'published'],
       ['galeri-sawah', 'Hamparan persawahan', '/assets/hero-sawah.jpg', 'image', 'Pemandangan desa dengan hamparan sawah dan perbukitan, foto contoh', 'published'],
       ['galeri-alam', 'Petani di sawah', '/assets/potensi-alam.jpg', 'image', 'Petani bekerja di sawah, foto contoh', 'published'],
       ['galeri-panen', 'Hasil pertanian', '/assets/potensi-pertanian.jpg', 'image', 'Hasil panen sayuran, foto contoh', 'published']
-    ].forEach((item) => insert.run(...item, nowIso()));
+    ];
+    for (const item of gallery) await insert.run(...item, nowIso());
   }
   const defaults = {
     villageName: 'Desa Wanasari', location: 'DESA WANASARI · INDONESIA',
@@ -188,14 +237,14 @@ function seedData() {
     instagramUrl: '', facebookUrl: '', youtubeUrl: '', whatsappUrl: ''
   };
   const putSetting = db.prepare('INSERT OR IGNORE INTO site_settings (key,value,updated_at) VALUES (?,?,?)');
-  Object.entries(defaults).forEach(([key, value]) => putSetting.run(key, value, nowIso()));
+  for (const [key, value] of Object.entries(defaults)) await putSetting.run(key, value, nowIso());
 }
 
-seedData();
+await seedData();
 
-if (countUsers() === 0 && process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
+if (await countUsers() === 0 && process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
   try {
-    const admin = createUser({ name: process.env.ADMIN_NAME || 'Administrator', username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD, role: 'super_admin' });
+    const admin = await createUser({ name: process.env.ADMIN_NAME || 'Administrator', username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD, role: 'super_admin' });
     console.log(`Admin awal dibuat untuk pengguna "${admin.username}".`);
   } catch (error) {
     console.error(`Akun admin dari environment tidak dibuat: ${error.message}`);
@@ -214,7 +263,8 @@ function userView(user) {
 }
 
 function requestIp(req) {
-  return req.socket.remoteAddress || 'unknown';
+  const forwarded = process.env.VERCEL ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+  return forwarded || req.socket.remoteAddress || 'unknown';
 }
 
 function isLoopback(req) {
@@ -233,30 +283,31 @@ function cookieValue(req, name) {
 }
 
 function secureCookie(req) {
-  return Boolean(req.socket.encrypted || (process.env.TRUST_PROXY === '1' && req.headers['x-forwarded-proto'] === 'https'));
+  return Boolean(req.socket.encrypted || ((process.env.TRUST_PROXY === '1' || process.env.VERCEL === '1') && req.headers['x-forwarded-proto'] === 'https'));
 }
 
 function makeCookie(req, token, ageSeconds = SESSION_MAX_AGE / 1000) {
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${ageSeconds}${secureCookie(req) ? '; Secure' : ''}`;
 }
 
-function currentSession(req) {
+async function currentSession(req) {
   const token = cookieValue(req, SESSION_COOKIE);
-  const record = sessions.get(token);
-  if (!record || record.expiresAt < Date.now()) {
-    if (record) sessions.delete(token);
+  if (!token) return null;
+  const record = await db.prepare('SELECT user_id AS userId,csrf,expires_at AS expiresAt FROM sessions WHERE token=?').get(token);
+  if (!record || Date.parse(record.expiresAt) < Date.now()) {
+    if (record) await db.prepare('DELETE FROM sessions WHERE token=?').run(token);
     return null;
   }
-  const user = db.prepare('SELECT id,name,username,role,active FROM users WHERE id = ?').get(record.userId);
+  const user = await db.prepare('SELECT id,name,username,role,active FROM users WHERE id = ?').get(record.userId);
   if (!user || !user.active) {
-    sessions.delete(token);
+    await db.prepare('DELETE FROM sessions WHERE token=?').run(token);
     return null;
   }
   return { token, csrf: record.csrf, user };
 }
 
-function requireAuth(req) {
-  const session = currentSession(req);
+async function requireAuth(req) {
+  const session = await currentSession(req);
   if (!session) throw new HttpError(401, 'Sesi admin tidak aktif. Silakan masuk kembali.');
   return session;
 }
@@ -278,8 +329,8 @@ function requireCsrf(req, session) {
   }
 }
 
-function audit(userId, action, entityType, entityId = '') {
-  db.prepare('INSERT INTO audit_logs (id,user_id,action,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?)')
+async function audit(userId, action, entityType, entityId = '') {
+  await db.prepare('INSERT INTO audit_logs (id,user_id,action,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?)')
     .run(randomUUID(), userId || null, action, entityType, entityId, nowIso());
 }
 
@@ -324,36 +375,36 @@ function slugify(value) {
   return String(value).toLocaleLowerCase('id-ID').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100) || randomUUID();
 }
 
-function settingMap() {
-  return Object.fromEntries(db.prepare('SELECT key,value FROM site_settings').all().map((row) => [row.key, row.value]));
+async function settingMap() {
+  return Object.fromEntries((await db.prepare('SELECT key,value FROM site_settings').all()).map((row) => [row.key, row.value]));
 }
 
-function listPosts({ publicOnly = false } = {}) {
+async function listPosts({ publicOnly = false } = {}) {
   const where = publicOnly ? "WHERE status = 'published'" : '';
   return db.prepare(`SELECT id,title,slug,category,date,excerpt,body,image,status,updated_at AS updatedAt FROM posts ${where} ORDER BY date DESC, updated_at DESC`).all();
 }
 
-function listEvents({ publicOnly = false } = {}) {
+async function listEvents({ publicOnly = false } = {}) {
   const where = publicOnly ? "WHERE status = 'published'" : '';
   return db.prepare(`SELECT id,name,date,type,location,description,status,updated_at AS updatedAt FROM events ${where} ORDER BY date ASC`).all();
 }
 
-function listServices({ publicOnly = false } = {}) {
+async function listServices({ publicOnly = false } = {}) {
   const where = publicOnly ? "WHERE status = 'published'" : '';
   return db.prepare(`SELECT id,name,description,requirements,procedure,service_hours AS serviceHours,contact,status,updated_at AS updatedAt FROM services ${where} ORDER BY name`).all();
 }
 
-function listPotentials({ publicOnly = false } = {}) {
+async function listPotentials({ publicOnly = false } = {}) {
   const where = publicOnly ? "WHERE status = 'published'" : '';
   return db.prepare(`SELECT id,title,category,description,location,contact,image,status,updated_at AS updatedAt FROM potentials ${where} ORDER BY title`).all();
 }
 
-function listPages({ publicOnly = false } = {}) {
+async function listPages({ publicOnly = false } = {}) {
   const where = publicOnly ? "WHERE status = 'published'" : '';
   return db.prepare(`SELECT id,title,slug,category,content,status,updated_at AS updatedAt FROM pages ${where} ORDER BY category,title`).all();
 }
 
-function listGallery({ publicOnly = false } = {}) {
+async function listGallery({ publicOnly = false } = {}) {
   const where = publicOnly ? "WHERE status = 'published'" : '';
   return db.prepare(`SELECT id,title,media_url AS mediaUrl,media_type AS mediaType,alt_text AS altText,status,updated_at AS updatedAt FROM gallery ${where} ORDER BY updated_at DESC`).all();
 }
@@ -364,8 +415,8 @@ function cleanPage(input, existing = null) {
   return { id: existing?.id || randomUUID(), title, slug: slugify(input.slug || title), category: textField(input.category, 50), content: textField(input.content, 20000), status: validateStatus(input.status || existing?.status || 'draft'), updatedAt: nowIso() };
 }
 
-function savePage(item) {
-  db.prepare(`INSERT INTO pages (id,title,slug,category,content,status,updated_at) VALUES (?,?,?,?,?,?,?)
+async function savePage(item) {
+  await db.prepare(`INSERT INTO pages (id,title,slug,category,content,status,updated_at) VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET title=excluded.title,slug=excluded.slug,category=excluded.category,content=excluded.content,status=excluded.status,updated_at=excluded.updated_at`)
     .run(item.id,item.title,item.slug,item.category,item.content,item.status,item.updatedAt);
   return db.prepare('SELECT id,title,slug,category,content,status,updated_at AS updatedAt FROM pages WHERE id=?').get(item.id);
@@ -381,8 +432,8 @@ function cleanGallery(input, existing = null) {
   return { id: existing?.id || randomUUID(), title, mediaUrl, mediaType, altText: textField(input.altText, 180), status: validateStatus(input.status || existing?.status || 'draft'), updatedAt: nowIso() };
 }
 
-function saveGallery(item) {
-  db.prepare(`INSERT INTO gallery (id,title,media_url,media_type,alt_text,status,updated_at) VALUES (?,?,?,?,?,?,?)
+async function saveGallery(item) {
+  await db.prepare(`INSERT INTO gallery (id,title,media_url,media_type,alt_text,status,updated_at) VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET title=excluded.title,media_url=excluded.media_url,media_type=excluded.media_type,alt_text=excluded.alt_text,status=excluded.status,updated_at=excluded.updated_at`)
     .run(item.id,item.title,item.mediaUrl,item.mediaType,item.altText,item.status,item.updatedAt);
   return db.prepare('SELECT id,title,media_url AS mediaUrl,media_type AS mediaType,alt_text AS altText,status,updated_at AS updatedAt FROM gallery WHERE id=?').get(item.id);
@@ -401,9 +452,9 @@ function mimeForExtension(extension) {
   return ({ '.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.mp4':'video/mp4','.webm':'video/webm','.md':'text/markdown; charset=utf-8','.ico':'image/x-icon' })[extension.toLowerCase()] || 'application/octet-stream';
 }
 
-function setSettings(patch, userId) {
+async function setSettings(patch, userId) {
   const allowed = ['villageName', 'location', 'heroTitle', 'heroDescription', 'heroImage', 'heroVideo', 'address', 'officeHours', 'phone', 'email', 'mapUrl', 'instagramUrl', 'facebookUrl', 'youtubeUrl', 'whatsappUrl'];
-  const current = settingMap();
+  const current = await settingMap();
   const next = { ...current };
   for (const key of allowed) {
     if (!(key in patch)) continue;
@@ -415,7 +466,7 @@ function setSettings(patch, userId) {
         if (url.protocol !== 'https:') throw new HttpError(400, 'URL video harus menggunakan HTTPS atau media yang diunggah ke website.');
       }
     }
-    if (key === 'heroImage' && value && !(value.startsWith('/assets/') || value.startsWith('/uploads/'))) throw new HttpError(400, 'Gambar hero harus berasal dari media website.');
+    if (key === 'heroImage' && value && !(value.startsWith('/assets/') || value.startsWith('/uploads/') || value.startsWith('https://'))) throw new HttpError(400, 'Gambar hero harus berasal dari media website atau URL HTTPS.');
     if (key === 'email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new HttpError(400, 'Alamat email tidak valid.');
     if (['mapUrl', 'instagramUrl', 'facebookUrl', 'youtubeUrl', 'whatsappUrl'].includes(key) && value) {
       let url;
@@ -425,8 +476,8 @@ function setSettings(patch, userId) {
     next[key] = value;
   }
   const update = db.prepare('INSERT INTO site_settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at');
-  Object.entries(next).forEach(([key, value]) => update.run(key, value, nowIso()));
-  audit(userId, 'settings.updated', 'site_settings', '');
+  for (const [key, value] of Object.entries(next)) await update.run(key, value, nowIso());
+  await audit(userId, 'settings.updated', 'site_settings', '');
   return settingMap();
 }
 
@@ -447,8 +498,8 @@ function cleanPost(input, userId, existing = null) {
   };
 }
 
-function savePost(post) {
-  db.prepare(`INSERT INTO posts (id,title,slug,category,date,excerpt,body,image,status,author_id,updated_at)
+async function savePost(post) {
+  await db.prepare(`INSERT INTO posts (id,title,slug,category,date,excerpt,body,image,status,author_id,updated_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,slug=excluded.slug,category=excluded.category,date=excluded.date,excerpt=excluded.excerpt,body=excluded.body,image=excluded.image,status=excluded.status,updated_at=excluded.updated_at`)
     .run(post.id,post.title,post.slug,post.category,post.date,post.excerpt,post.body,post.image,post.status,post.authorId,post.updatedAt);
   return db.prepare('SELECT id,title,slug,category,date,excerpt,body,image,status,updated_at AS updatedAt FROM posts WHERE id=?').get(post.id);
@@ -466,8 +517,8 @@ function cleanEvent(input, existing = null) {
   };
 }
 
-function saveEvent(event) {
-  db.prepare(`INSERT INTO events (id,name,date,type,location,description,status,updated_at) VALUES (?,?,?,?,?,?,?,?)
+async function saveEvent(event) {
+  await db.prepare(`INSERT INTO events (id,name,date,type,location,description,status,updated_at) VALUES (?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name,date=excluded.date,type=excluded.type,location=excluded.location,description=excluded.description,status=excluded.status,updated_at=excluded.updated_at`)
     .run(event.id,event.name,event.date,event.type,event.location,event.description,event.status,event.updatedAt);
   return db.prepare('SELECT id,name,date,type,location,description,status,updated_at AS updatedAt FROM events WHERE id=?').get(event.id);
@@ -484,8 +535,8 @@ function cleanService(input, existing = null) {
   };
 }
 
-function saveService(item) {
-  db.prepare(`INSERT INTO services (id,name,description,requirements,procedure,service_hours,contact,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?)
+async function saveService(item) {
+  await db.prepare(`INSERT INTO services (id,name,description,requirements,procedure,service_hours,contact,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,requirements=excluded.requirements,procedure=excluded.procedure,service_hours=excluded.service_hours,contact=excluded.contact,status=excluded.status,updated_at=excluded.updated_at`)
     .run(item.id,item.name,item.description,item.requirements,item.procedure,item.serviceHours,item.contact,item.status,item.updatedAt);
   return db.prepare('SELECT id,name,description,requirements,procedure,service_hours AS serviceHours,contact,status,updated_at AS updatedAt FROM services WHERE id=?').get(item.id);
@@ -499,8 +550,8 @@ function cleanPotential(input, existing = null) {
   return { id: existing?.id || randomUUID(), title, category: textField(input.category, 50), description: textField(input.description, 3000), location: textField(input.location, 180), contact: textField(input.contact, 180), image, status: validateStatus(input.status || existing?.status || 'published'), updatedAt: nowIso() };
 }
 
-function savePotential(item) {
-  db.prepare(`INSERT INTO potentials (id,title,category,description,location,contact,image,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?)
+async function savePotential(item) {
+  await db.prepare(`INSERT INTO potentials (id,title,category,description,location,contact,image,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET title=excluded.title,category=excluded.category,description=excluded.description,location=excluded.location,contact=excluded.contact,image=excluded.image,status=excluded.status,updated_at=excluded.updated_at`)
     .run(item.id,item.title,item.category,item.description,item.location,item.contact,item.image,item.status,item.updatedAt);
   return db.prepare('SELECT id,title,category,description,location,contact,image,status,updated_at AS updatedAt FROM potentials WHERE id=?').get(item.id);
@@ -516,294 +567,385 @@ async function uploadMedia(req, session) {
   if (!extension) throw new HttpError(415, 'Isi file tidak sesuai dengan format media yang dikirim.');
   const id = randomUUID();
   const name = `${id}${extension}`;
-  const filePath = path.join(UPLOAD_DIR, name);
-  await writeFile(filePath, bytes, { flag: 'wx' });
-  const url = `/uploads/${name}`;
+  const url = process.env.BLOB_READ_WRITE_TOKEN
+    ? (await putBlob(name, bytes, { access: 'public', contentType: mime, token: process.env.BLOB_READ_WRITE_TOKEN, addRandomSuffix: false })).url
+    : `/uploads/${name}`;
+  if (!process.env.BLOB_READ_WRITE_TOKEN) await writeFile(path.join(UPLOAD_DIR, name), bytes, { flag: 'wx' });
   const altText = textField(req.headers['x-media-alt'], 180);
-  db.prepare('INSERT INTO media (id,file_name,file_url,mime_type,size,alt_text,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?)')
+  await db.prepare('INSERT INTO media (id,file_name,file_url,mime_type,size,alt_text,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?)')
     .run(id, name, url, mime, bytes.length, altText, session.user.id, nowIso());
-  audit(session.user.id, 'media.uploaded', 'media', id);
+  await audit(session.user.id, 'media.uploaded', 'media', id);
   return { id, fileName: name, url, mimeType: mime, size: bytes.length, altText };
 }
 
-function setupSession(req, res, user) {
+async function setupSession(req, res, user) {
   const token = randomBytes(32).toString('base64url');
   const csrf = randomBytes(32).toString('base64url');
-  sessions.set(token, { userId: user.id, csrf, expiresAt: Date.now() + SESSION_MAX_AGE });
+  const expiresAt = new Date(Date.now() + SESSION_MAX_AGE).toISOString();
+  await db.prepare('INSERT INTO sessions (token,user_id,csrf,expires_at) VALUES (?,?,?,?)').run(token, user.id, csrf, expiresAt);
   res.setHeader('Set-Cookie', makeCookie(req, token));
-  return { authenticated: true, user: userView(user), csrf };
+  return { authenticated: true, user: userView(user), csrf, clientUploads: process.env.VERCEL === '1' };
 }
 
-function tooManyLogins(ip) {
+async function tooManyLogins(ip) {
+  if (usePostgres) {
+    const record = await db.prepare('SELECT count,until_at AS untilAt FROM login_attempts WHERE ip=?').get(ip);
+    return Boolean(record && Number(record.count) >= 6 && Number(record.untilAt) > Date.now());
+  }
   const record = loginAttempts.get(ip);
   return record && record.count >= 6 && record.until > Date.now();
 }
 
-function recordFailedLogin(ip) {
+async function recordFailedLogin(ip) {
+  if (usePostgres) {
+    const now = Date.now();
+    const until = now + 15 * 60 * 1000;
+    await db.prepare('DELETE FROM login_attempts WHERE until_at < ?').run(now);
+    await db.prepare(`INSERT INTO login_attempts (ip,count,until_at) VALUES (?,1,?)
+      ON CONFLICT(ip) DO UPDATE SET
+        count=CASE WHEN login_attempts.until_at < ? THEN 1 ELSE login_attempts.count+1 END,
+        until_at=CASE WHEN login_attempts.until_at < ? THEN ? ELSE login_attempts.until_at END`)
+      .run(ip, until, now, now, until);
+    return;
+  }
   const record = loginAttempts.get(ip);
   if (!record || record.until < Date.now()) loginAttempts.set(ip, { count: 1, until: Date.now() + 15 * 60 * 1000 });
   else record.count += 1;
 }
 
-function clearFailedLogin(ip) { loginAttempts.delete(ip); }
+async function clearFailedLogin(ip) {
+  if (usePostgres) await db.prepare('DELETE FROM login_attempts WHERE ip=?').run(ip);
+  else loginAttempts.delete(ip);
+}
 
 function apiPath(pathname) { return pathname.startsWith('/api/'); }
 
+async function handleBlobClientUpload(req, res) {
+  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new HttpError(503, 'Vercel Blob belum terhubung ke service API.');
+  const body = await readJson(req);
+  try {
+    const result = await handleBlobUpload({
+      body,
+      request: req,
+      token: process.env.BLOB_READ_WRITE_TOKEN,
+      onBeforeGenerateToken: async (pathname, clientPayload) => {
+        const session = await requireAuth(req);
+        requireRole(session, ['super_admin','content_admin','editor']);
+        requireCsrf(req, session);
+
+        let metadata;
+        try { metadata = JSON.parse(clientPayload || '{}'); }
+        catch { throw new HttpError(400, 'Metadata unggahan tidak valid.'); }
+        const mime = String(metadata.mimeType || '').toLowerCase();
+        const extension = ({ 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'video/mp4': '.mp4', 'video/webm': '.webm' })[mime];
+        const id = String(metadata.id || '');
+        const size = Number(metadata.size);
+        const maxSize = mime.startsWith('image/') ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
+        if (!extension || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new HttpError(415, 'Format media tidak diizinkan.');
+        if (!Number.isSafeInteger(size) || size < 1 || size > maxSize) throw new HttpError(413, 'Ukuran file melewati batas unggahan.');
+        if (pathname !== `media/${id}${extension}`) throw new HttpError(400, 'Nama media unggahan tidak valid.');
+
+        return {
+          allowedContentTypes: [mime],
+          maximumSizeInBytes: maxSize,
+          addRandomSuffix: false,
+          tokenPayload: JSON.stringify({
+            id, userId: session.user.id, mime, size,
+            altText: textField(metadata.altText, 180)
+          })
+        };
+      },
+      onUploadCompleted: async ({ blob, tokenPayload }) => {
+        const metadata = JSON.parse(tokenPayload);
+        const filename = path.basename(blob.pathname);
+        const expectedExtension = path.extname(filename).toLowerCase();
+        if (filename !== `${metadata.id}${expectedExtension}` || blob.contentType !== metadata.mime) throw new Error('Metadata Blob tidak sesuai dengan izin unggah.');
+
+        const head = await fetch(blob.url, { method: 'HEAD' });
+        const actualSize = Number(head.headers.get('content-length'));
+        const maxSize = metadata.mime.startsWith('image/') ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
+        if (!head.ok || !Number.isSafeInteger(actualSize) || actualSize < 1 || actualSize > maxSize) throw new Error('Ukuran media Blob tidak valid.');
+        const preview = await fetch(blob.url, { headers: { Range: 'bytes=0-15' } });
+        if (preview.status !== 206 || mediaExtension(metadata.mime, Buffer.from(await preview.arrayBuffer())) !== expectedExtension) throw new Error('Isi file tidak sesuai dengan format media yang dikirim.');
+
+        const exists = await db.prepare('SELECT id FROM media WHERE id=?').get(metadata.id);
+        await db.prepare('INSERT OR IGNORE INTO media (id,file_name,file_url,mime_type,size,alt_text,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?)')
+          .run(metadata.id, filename, blob.url, metadata.mime, actualSize, metadata.altText, metadata.userId, nowIso());
+        if (!exists) await audit(metadata.userId, 'media.uploaded', 'media', metadata.id);
+      }
+    });
+    return json(res, 200, result);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    console.error('Vercel Blob client upload failed:', error);
+    throw new HttpError(body?.type === 'blob.upload-completed' ? 500 : 400, 'Unggahan Blob gagal diproses.');
+  }
+}
+
 async function handleApi(req, res, url) {
   const pathname = url.pathname;
+  if (req.method === 'POST' && pathname === '/api/admin/media/client-upload') return handleBlobClientUpload(req, res);
   if (req.method === 'GET' && pathname === '/api/health') return json(res, 200, { status: 'ok' });
   if (req.method === 'GET' && pathname === '/api/site') {
+    const [settings, posts, events, services, potentials, pages, gallery] = await Promise.all([
+      settingMap(), listPosts({ publicOnly: true }), listEvents({ publicOnly: true }),
+      listServices({ publicOnly: true }), listPotentials({ publicOnly: true }),
+      listPages({ publicOnly: true }), listGallery({ publicOnly: true })
+    ]);
     return json(res, 200, {
-      settings: settingMap(), posts: listPosts({ publicOnly: true }),
-      events: listEvents({ publicOnly: true }), services: listServices({ publicOnly: true }),
-      potentials: listPotentials({ publicOnly: true }), pages: listPages({ publicOnly: true }),
-      gallery: listGallery({ publicOnly: true })
+      settings, posts, events, services, potentials, pages, gallery
     });
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/session') {
-    const session = currentSession(req);
-    return json(res, 200, { authenticated: Boolean(session), setupRequired: countUsers() === 0, user: session ? userView(session.user) : null, csrf: session?.csrf || '' });
+    const [session, users] = await Promise.all([currentSession(req), countUsers()]);
+    const setupBlocked = users === 0 && process.env.VERCEL === '1';
+    return json(res, 200, {
+      authenticated: Boolean(session), setupRequired: users === 0 && !setupBlocked, setupBlocked,
+      setupMessage: setupBlocked ? 'Admin belum tersedia. Atur ADMIN_USERNAME dan ADMIN_PASSWORD pada environment Vercel, atau migrasikan akun lokal terlebih dahulu.' : '',
+      clientUploads: process.env.VERCEL === '1',
+      user: session ? userView(session.user) : null, csrf: session?.csrf || ''
+    });
   }
 
   if (req.method === 'POST' && pathname === '/api/admin/setup') {
-    if (!isLoopback(req) && process.env.ALLOW_REMOTE_SETUP !== '1') throw new HttpError(403, 'Pembuatan admin awal hanya dapat dilakukan dari perangkat server.');
-    if (countUsers() !== 0) throw new HttpError(409, 'Admin sudah dibuat. Silakan masuk.');
+    if (process.env.VERCEL === '1' || (!isLoopback(req) && process.env.ALLOW_REMOTE_SETUP !== '1')) throw new HttpError(403, 'Buat admin melalui environment Vercel atau migrasikan akun lokal.');
+    if (await countUsers() !== 0) throw new HttpError(409, 'Admin sudah dibuat. Silakan masuk.');
     const input = await readJson(req);
     let user;
-    try { user = createUser({ name: input.name, username: input.username, password: input.password, role: 'super_admin' }); }
+    try { user = await createUser({ name: input.name, username: input.username, password: input.password, role: 'super_admin' }); }
     catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(409, 'Nama pengguna sudah digunakan.'); }
-    audit(user.id, 'user.bootstrap', 'users', user.id);
-    return json(res, 201, setupSession(req, res, user));
+    await audit(user.id, 'user.bootstrap', 'users', user.id);
+    return json(res, 201, await setupSession(req, res, user));
   }
 
   if (req.method === 'POST' && pathname === '/api/admin/login') {
     const ip = requestIp(req);
-    if (tooManyLogins(ip)) throw new HttpError(429, 'Terlalu banyak percobaan masuk. Coba lagi setelah 15 menit.');
+    if (await tooManyLogins(ip)) throw new HttpError(429, 'Terlalu banyak percobaan masuk. Coba lagi setelah 15 menit.');
     const input = await readJson(req);
     const username = textField(input.username, 40).toLowerCase();
     if (String(input.password || '').length > 256) throw new HttpError(401, 'Nama pengguna atau kata sandi tidak cocok.');
-    const user = db.prepare('SELECT id,name,username,role,active,password_hash FROM users WHERE username=?').get(username);
+    const user = await db.prepare('SELECT id,name,username,role,active,password_hash FROM users WHERE username=?').get(username);
     const passwordMatches = verifyPassword(String(input.password || ''), user?.password_hash || DUMMY_PASSWORD_HASH);
     const valid = Boolean(user && user.active && passwordMatches);
     if (!valid) {
-      recordFailedLogin(ip);
+      await recordFailedLogin(ip);
       throw new HttpError(401, 'Nama pengguna atau kata sandi tidak cocok.');
     }
-    clearFailedLogin(ip);
-    audit(user.id, 'auth.login', 'users', user.id);
-    return json(res, 200, setupSession(req, res, user));
+    await clearFailedLogin(ip);
+    await audit(user.id, 'auth.login', 'users', user.id);
+    return json(res, 200, await setupSession(req, res, user));
   }
 
-  const session = requireAuth(req);
+  const session = await requireAuth(req);
   if (req.method === 'POST' && pathname === '/api/admin/logout') {
     requireCsrf(req, session);
-    sessions.delete(session.token);
-    audit(session.user.id, 'auth.logout', 'users', session.user.id);
+    await db.prepare('DELETE FROM sessions WHERE token=?').run(session.token);
+    await audit(session.user.id, 'auth.logout', 'users', session.user.id);
     return json(res, 200, { authenticated: false }, { 'Set-Cookie': makeCookie(req, '', 0) });
   }
   if (req.method !== 'GET') requireCsrf(req, session);
 
   if (req.method === 'GET' && pathname === '/api/admin/posts') {
     requireRole(session, ['super_admin','content_admin','editor']);
-    return json(res, 200, { items: listPosts() });
+    return json(res, 200, { items: await listPosts() });
   }
   if (req.method === 'POST' && pathname === '/api/admin/posts') {
     requireRole(session, ['super_admin','content_admin','editor']);
     const input = await readJson(req);
     if (input.status === 'published') requireRole(session, ['super_admin','editor']);
     let post;
-    try { post = savePost(cleanPost(input, session.user.id)); }
+    try { post = await savePost(cleanPost(input, session.user.id)); }
     catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(409, 'Slug berita sudah digunakan.'); }
-    audit(session.user.id, 'post.created', 'posts', post.id);
+    await audit(session.user.id, 'post.created', 'posts', post.id);
     return json(res, 201, { item: post });
   }
   const postRoute = pathname.match(/^\/api\/admin\/posts\/([^/]+)$/);
   if (postRoute) {
     requireRole(session, ['super_admin','content_admin','editor']);
     const id = decodeURIComponent(postRoute[1]);
-    const existing = db.prepare('SELECT * FROM posts WHERE id=?').get(id);
+    const existing = await db.prepare('SELECT * FROM posts WHERE id=?').get(id);
     if (!existing) throw new HttpError(404, 'Berita tidak ditemukan.');
     if (req.method === 'PUT') {
       requireRole(session, ['super_admin','content_admin','editor']);
       const input = await readJson(req);
       if (input.status === 'published') requireRole(session, ['super_admin','editor']);
       let item;
-      try { item = savePost(cleanPost(input, session.user.id, existing)); }
+      try { item = await savePost(cleanPost(input, session.user.id, existing)); }
       catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(409, 'Slug berita sudah digunakan.'); }
-      audit(session.user.id, 'post.updated', 'posts', id);
+      await audit(session.user.id, 'post.updated', 'posts', id);
       return json(res, 200, { item });
     }
     if (req.method === 'DELETE') {
       requireRole(session, ['super_admin','content_admin']);
-      db.prepare('DELETE FROM posts WHERE id=?').run(id);
-      audit(session.user.id, 'post.deleted', 'posts', id);
+      await db.prepare('DELETE FROM posts WHERE id=?').run(id);
+      await audit(session.user.id, 'post.deleted', 'posts', id);
       return json(res, 200, { deleted: id });
     }
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/events') {
     requireRole(session, ['super_admin','content_admin','editor']);
-    return json(res, 200, { items: listEvents() });
+    return json(res, 200, { items: await listEvents() });
   }
   if (req.method === 'POST' && pathname === '/api/admin/events') {
     requireRole(session, ['super_admin','content_admin']);
     const input = await readJson(req);
-    const event = saveEvent(cleanEvent(input));
-    audit(session.user.id, 'event.created', 'events', event.id);
+    const event = await saveEvent(cleanEvent(input));
+    await audit(session.user.id, 'event.created', 'events', event.id);
     return json(res, 201, { item: event });
   }
   const eventRoute = pathname.match(/^\/api\/admin\/events\/([^/]+)$/);
   if (eventRoute) {
     requireRole(session, ['super_admin','content_admin']);
     const id = decodeURIComponent(eventRoute[1]);
-    const existing = db.prepare('SELECT * FROM events WHERE id=?').get(id);
+    const existing = await db.prepare('SELECT * FROM events WHERE id=?').get(id);
     if (!existing) throw new HttpError(404, 'Agenda tidak ditemukan.');
     if (req.method === 'PUT') {
-      const item = saveEvent(cleanEvent(await readJson(req), existing));
-      audit(session.user.id, 'event.updated', 'events', id);
+      const item = await saveEvent(cleanEvent(await readJson(req), existing));
+      await audit(session.user.id, 'event.updated', 'events', id);
       return json(res, 200, { item });
     }
     if (req.method === 'DELETE') {
-      db.prepare('DELETE FROM events WHERE id=?').run(id);
-      audit(session.user.id, 'event.deleted', 'events', id);
+      await db.prepare('DELETE FROM events WHERE id=?').run(id);
+      await audit(session.user.id, 'event.deleted', 'events', id);
       return json(res, 200, { deleted: id });
     }
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/services') {
     requireRole(session, ['super_admin','content_admin','service_officer']);
-    return json(res, 200, { items: listServices() });
+    return json(res, 200, { items: await listServices() });
   }
   if (req.method === 'POST' && pathname === '/api/admin/services') {
     requireRole(session, ['super_admin','service_officer']);
-    const item = saveService(cleanService(await readJson(req)));
-    audit(session.user.id, 'service.created', 'services', item.id);
+    const item = await saveService(cleanService(await readJson(req)));
+    await audit(session.user.id, 'service.created', 'services', item.id);
     return json(res, 201, { item });
   }
   const serviceRoute = pathname.match(/^\/api\/admin\/services\/([^/]+)$/);
   if (serviceRoute) {
     requireRole(session, ['super_admin','service_officer']);
     const id = decodeURIComponent(serviceRoute[1]);
-    const existing = db.prepare('SELECT * FROM services WHERE id=?').get(id);
+    const existing = await db.prepare('SELECT * FROM services WHERE id=?').get(id);
     if (!existing) throw new HttpError(404, 'Layanan tidak ditemukan.');
     if (req.method === 'PUT') {
-      const item = saveService(cleanService(await readJson(req), existing));
-      audit(session.user.id, 'service.updated', 'services', id);
+      const item = await saveService(cleanService(await readJson(req), existing));
+      await audit(session.user.id, 'service.updated', 'services', id);
       return json(res, 200, { item });
     }
     if (req.method === 'DELETE') {
-      db.prepare('DELETE FROM services WHERE id=?').run(id);
-      audit(session.user.id, 'service.deleted', 'services', id);
+      await db.prepare('DELETE FROM services WHERE id=?').run(id);
+      await audit(session.user.id, 'service.deleted', 'services', id);
       return json(res, 200, { deleted: id });
     }
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/potentials') {
     requireRole(session, ['super_admin','content_admin']);
-    return json(res, 200, { items: listPotentials() });
+    return json(res, 200, { items: await listPotentials() });
   }
   if (req.method === 'POST' && pathname === '/api/admin/potentials') {
     requireRole(session, ['super_admin','content_admin']);
-    const item = savePotential(cleanPotential(await readJson(req)));
-    audit(session.user.id, 'potential.created', 'potentials', item.id);
+    const item = await savePotential(cleanPotential(await readJson(req)));
+    await audit(session.user.id, 'potential.created', 'potentials', item.id);
     return json(res, 201, { item });
   }
   const potentialRoute = pathname.match(/^\/api\/admin\/potentials\/([^/]+)$/);
   if (potentialRoute) {
     requireRole(session, ['super_admin','content_admin']);
     const id = decodeURIComponent(potentialRoute[1]);
-    const existing = db.prepare('SELECT * FROM potentials WHERE id=?').get(id);
+    const existing = await db.prepare('SELECT * FROM potentials WHERE id=?').get(id);
     if (!existing) throw new HttpError(404, 'Potensi desa tidak ditemukan.');
     if (req.method === 'PUT') {
-      const item = savePotential(cleanPotential(await readJson(req), existing));
-      audit(session.user.id, 'potential.updated', 'potentials', id);
+      const item = await savePotential(cleanPotential(await readJson(req), existing));
+      await audit(session.user.id, 'potential.updated', 'potentials', id);
       return json(res, 200, { item });
     }
     if (req.method === 'DELETE') {
-      db.prepare('DELETE FROM potentials WHERE id=?').run(id);
-      audit(session.user.id, 'potential.deleted', 'potentials', id);
+      await db.prepare('DELETE FROM potentials WHERE id=?').run(id);
+      await audit(session.user.id, 'potential.deleted', 'potentials', id);
       return json(res, 200, { deleted: id });
     }
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/pages') {
     requireRole(session, ['super_admin','content_admin','editor']);
-    return json(res, 200, { items: listPages() });
+    return json(res, 200, { items: await listPages() });
   }
   if (req.method === 'POST' && pathname === '/api/admin/pages') {
     requireRole(session, ['super_admin','content_admin','editor']);
     const input = await readJson(req);
     if (input.status === 'published') requireRole(session, ['super_admin','editor']);
     let item;
-    try { item = savePage(cleanPage(input)); }
+    try { item = await savePage(cleanPage(input)); }
     catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(409, 'Slug halaman sudah digunakan.'); }
-    audit(session.user.id, 'page.created', 'pages', item.id);
+    await audit(session.user.id, 'page.created', 'pages', item.id);
     return json(res, 201, { item });
   }
   const pageRoute = pathname.match(/^\/api\/admin\/pages\/([^/]+)$/);
   if (pageRoute) {
     requireRole(session, ['super_admin','content_admin','editor']);
     const id = decodeURIComponent(pageRoute[1]);
-    const existing = db.prepare('SELECT * FROM pages WHERE id=?').get(id);
+    const existing = await db.prepare('SELECT * FROM pages WHERE id=?').get(id);
     if (!existing) throw new HttpError(404, 'Halaman tidak ditemukan.');
     if (req.method === 'PUT') {
       const input = await readJson(req);
       if (input.status === 'published') requireRole(session, ['super_admin','editor']);
       let item;
-      try { item = savePage(cleanPage(input, existing)); }
+      try { item = await savePage(cleanPage(input, existing)); }
       catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(409, 'Slug halaman sudah digunakan.'); }
-      audit(session.user.id, 'page.updated', 'pages', id);
+      await audit(session.user.id, 'page.updated', 'pages', id);
       return json(res, 200, { item });
     }
     if (req.method === 'DELETE') {
       requireRole(session, ['super_admin','content_admin']);
-      db.prepare('DELETE FROM pages WHERE id=?').run(id);
-      audit(session.user.id, 'page.deleted', 'pages', id);
+      await db.prepare('DELETE FROM pages WHERE id=?').run(id);
+      await audit(session.user.id, 'page.deleted', 'pages', id);
       return json(res, 200, { deleted: id });
     }
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/gallery') {
     requireRole(session, ['super_admin','content_admin','editor']);
-    return json(res, 200, { items: listGallery() });
+    return json(res, 200, { items: await listGallery() });
   }
   if (req.method === 'POST' && pathname === '/api/admin/gallery') {
     requireRole(session, ['super_admin','content_admin','editor']);
     const input = await readJson(req);
     if (input.status === 'published') requireRole(session, ['super_admin','editor']);
-    const item = saveGallery(cleanGallery(input));
-    audit(session.user.id, 'gallery.created', 'gallery', item.id);
+    const item = await saveGallery(cleanGallery(input));
+    await audit(session.user.id, 'gallery.created', 'gallery', item.id);
     return json(res, 201, { item });
   }
   const galleryRoute = pathname.match(/^\/api\/admin\/gallery\/([^/]+)$/);
   if (galleryRoute) {
     requireRole(session, ['super_admin','content_admin','editor']);
     const id = decodeURIComponent(galleryRoute[1]);
-    const existing = db.prepare('SELECT * FROM gallery WHERE id=?').get(id);
+    const existing = await db.prepare('SELECT * FROM gallery WHERE id=?').get(id);
     if (!existing) throw new HttpError(404, 'Media galeri tidak ditemukan.');
     if (req.method === 'PUT') {
       const input = await readJson(req);
       if (input.status === 'published') requireRole(session, ['super_admin','editor']);
-      const item = saveGallery(cleanGallery(input, existing));
-      audit(session.user.id, 'gallery.updated', 'gallery', id);
+      const item = await saveGallery(cleanGallery(input, existing));
+      await audit(session.user.id, 'gallery.updated', 'gallery', id);
       return json(res, 200, { item });
     }
     if (req.method === 'DELETE') {
       requireRole(session, ['super_admin','content_admin']);
-      db.prepare('DELETE FROM gallery WHERE id=?').run(id);
-      audit(session.user.id, 'gallery.deleted', 'gallery', id);
+      await db.prepare('DELETE FROM gallery WHERE id=?').run(id);
+      await audit(session.user.id, 'gallery.deleted', 'gallery', id);
       return json(res, 200, { deleted: id });
     }
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/settings') {
     requireRole(session, ['super_admin']);
-    return json(res, 200, { settings: settingMap() });
+    return json(res, 200, { settings: await settingMap() });
   }
   if (req.method === 'PUT' && pathname === '/api/admin/settings') {
     requireRole(session, ['super_admin']);
-    const settings = setSettings(await readJson(req), session.user.id);
+    const settings = await setSettings(await readJson(req), session.user.id);
     return json(res, 200, { settings });
   }
 
@@ -814,29 +956,29 @@ async function handleApi(req, res, url) {
   }
   if (req.method === 'GET' && pathname === '/api/admin/media') {
     requireRole(session, ['super_admin','content_admin']);
-    const items = db.prepare('SELECT id,file_name AS fileName,file_url AS url,mime_type AS mimeType,size,alt_text AS altText,created_at AS createdAt FROM media ORDER BY created_at DESC').all();
+    const items = await db.prepare('SELECT id,file_name AS fileName,file_url AS url,mime_type AS mimeType,size,alt_text AS altText,created_at AS createdAt FROM media ORDER BY created_at DESC').all();
     return json(res, 200, { items });
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/users') {
     requireRole(session, ['super_admin']);
-    const items = db.prepare('SELECT id,name,username,role,active,created_at AS createdAt FROM users ORDER BY created_at').all();
+    const items = await db.prepare('SELECT id,name,username,role,active,created_at AS createdAt FROM users ORDER BY created_at').all();
     return json(res, 200, { items });
   }
   if (req.method === 'POST' && pathname === '/api/admin/users') {
     requireRole(session, ['super_admin']);
     const input = await readJson(req);
     let user;
-    try { user = createUser(input); }
+    try { user = await createUser(input); }
     catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(409, 'Nama pengguna sudah digunakan.'); }
-    audit(session.user.id, 'user.created', 'users', user.id);
+    await audit(session.user.id, 'user.created', 'users', user.id);
     return json(res, 201, { item: user });
   }
   const userRoute = pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
   if (userRoute) {
     requireRole(session, ['super_admin']);
     const id = decodeURIComponent(userRoute[1]);
-    const existing = db.prepare('SELECT id,name,username,role,active FROM users WHERE id=?').get(id);
+    const existing = await db.prepare('SELECT id,name,username,role,active FROM users WHERE id=?').get(id);
     if (!existing) throw new HttpError(404, 'Pengguna tidak ditemukan.');
     if (req.method === 'PUT') {
       const input = await readJson(req);
@@ -844,31 +986,32 @@ async function handleApi(req, res, url) {
       if (id === session.user.id && input.role && input.role !== existing.role) throw new HttpError(400, 'Ubah peran akun dari akun super admin lain.');
       const active = input.active === undefined ? existing.active : Number(Boolean(input.active));
       if (id === session.user.id && active === 0) throw new HttpError(400, 'Akun yang sedang digunakan tidak dapat dinonaktifkan.');
-      if (existing.role === 'super_admin' && active === 0 && db.prepare("SELECT COUNT(*) AS count FROM users WHERE role='super_admin' AND active=1").get().count <= 1) throw new HttpError(400, 'Setidaknya satu super admin harus tetap aktif.');
-      if (existing.role === 'super_admin' && input.role && input.role !== 'super_admin' && existing.active && db.prepare("SELECT COUNT(*) AS count FROM users WHERE role='super_admin' AND active=1").get().count <= 1) throw new HttpError(400, 'Buat super admin lain yang aktif sebelum mengubah peran akun ini.');
+      const activeSuperAdmins = Number((await db.prepare("SELECT COUNT(*) AS count FROM users WHERE role='super_admin' AND active=1").get()).count);
+      if (existing.role === 'super_admin' && active === 0 && activeSuperAdmins <= 1) throw new HttpError(400, 'Setidaknya satu super admin harus tetap aktif.');
+      if (existing.role === 'super_admin' && input.role && input.role !== 'super_admin' && existing.active && activeSuperAdmins <= 1) throw new HttpError(400, 'Buat super admin lain yang aktif sebelum mengubah peran akun ini.');
       if (input.password) {
         if (String(input.password).length < 14 || String(input.password).length > 256) throw new HttpError(400, 'Kata sandi harus memiliki 14–256 karakter.');
       }
-      db.prepare('UPDATE users SET name=?,role=?,active=? WHERE id=?').run(textField(input.name, 80, existing.name) || existing.name, input.role || existing.role, active, id);
+      await db.prepare('UPDATE users SET name=?,role=?,active=? WHERE id=?').run(textField(input.name, 80, existing.name) || existing.name, input.role || existing.role, active, id);
       if (input.password) {
-        db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(input.password), id);
+        await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(input.password), id);
       }
-      const item = db.prepare('SELECT id,name,username,role,active,created_at AS createdAt FROM users WHERE id=?').get(id);
-      audit(session.user.id, 'user.updated', 'users', id);
+      const item = await db.prepare('SELECT id,name,username,role,active,created_at AS createdAt FROM users WHERE id=?').get(id);
+      await audit(session.user.id, 'user.updated', 'users', id);
       return json(res, 200, { item });
     }
     if (req.method === 'DELETE') {
       if (id === session.user.id) throw new HttpError(400, 'Akun yang sedang digunakan tidak dapat dihapus.');
-      if (existing.role === 'super_admin' && db.prepare("SELECT COUNT(*) AS count FROM users WHERE role='super_admin' AND active=1").get().count <= 1) throw new HttpError(400, 'Setidaknya satu super admin harus tetap aktif.');
-      db.prepare('DELETE FROM users WHERE id=?').run(id);
-      audit(session.user.id, 'user.deleted', 'users', id);
+      if (existing.role === 'super_admin' && Number((await db.prepare("SELECT COUNT(*) AS count FROM users WHERE role='super_admin' AND active=1").get()).count) <= 1) throw new HttpError(400, 'Setidaknya satu super admin harus tetap aktif.');
+      await db.prepare('DELETE FROM users WHERE id=?').run(id);
+      await audit(session.user.id, 'user.deleted', 'users', id);
       return json(res, 200, { deleted: id });
     }
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/audit') {
     requireRole(session, ['super_admin']);
-    const items = db.prepare(`SELECT audit_logs.id,audit_logs.action,audit_logs.entity_type AS entityType,audit_logs.entity_id AS entityId,audit_logs.created_at AS createdAt,users.username
+    const items = await db.prepare(`SELECT audit_logs.id,audit_logs.action,audit_logs.entity_type AS entityType,audit_logs.entity_id AS entityId,audit_logs.created_at AS createdAt,users.username
       FROM audit_logs LEFT JOIN users ON users.id=audit_logs.user_id ORDER BY audit_logs.created_at DESC LIMIT 100`).all();
     return json(res, 200, { items });
   }
@@ -882,10 +1025,19 @@ async function serveStatic(req, res, pathname) {
   try { decoded = decodeURIComponent(pathname); } catch { throw new HttpError(400, 'Alamat halaman tidak valid.'); }
   if (decoded.includes('\0') || decoded.includes('\\')) throw new HttpError(400, 'Alamat halaman tidak valid.');
   const requested = decoded === '/' ? '/index.html' : decoded;
+  if (requested.startsWith('/uploads/') && usePostgres) {
+    const media = await db.prepare('SELECT file_url FROM media WHERE file_name=?').get(path.basename(requested));
+    if (!media) throw new HttpError(404, 'Media tidak ditemukan.');
+    if (media.file_url.startsWith('https://')) {
+      res.writeHead(302, { Location: media.file_url, 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+  }
   const segments = requested.split('/').filter(Boolean);
   if (segments.some((segment) => segment.startsWith('.') || segment === 'data' || segment === 'node_modules')) throw new HttpError(404, 'Halaman tidak ditemukan.');
   if (segments.length === 1 && blockedStatic.has(segments[0])) throw new HttpError(404, 'Halaman tidak ditemukan.');
-  const base = requested.startsWith('/uploads/') ? UPLOAD_DIR : ROOT;
+  const base = requested.startsWith('/uploads/') ? UPLOAD_DIR : WEB_DIR;
   const relative = requested.startsWith('/uploads/') ? requested.slice('/uploads/'.length) : requested.replace(/^\//, '');
   const filePath = path.resolve(base, relative);
   if (filePath !== base && !filePath.startsWith(`${base}${path.sep}`)) throw new HttpError(404, 'Halaman tidak ditemukan.');
@@ -935,7 +1087,7 @@ function securityHeaders(res, req) {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   if (secureCookie(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https:; media-src 'self' https:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https:; media-src 'self' https:; style-src 'self'; script-src 'self'; connect-src 'self' https://*.blob.vercel-storage.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
 }
 
 const server = http.createServer(async (req, res) => {
@@ -947,7 +1099,7 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     if (res.headersSent) { res.destroy(); return; }
     if (!(error instanceof HttpError)) {
-      if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE') error = new HttpError(409, 'Data dengan nama atau slug tersebut sudah ada.');
+      if (['SQLITE_CONSTRAINT_UNIQUE','23505'].includes(error?.code)) error = new HttpError(409, 'Data dengan nama atau slug tersebut sudah ada.');
       else {
         console.error(error);
         error = new HttpError(500, 'Terjadi kesalahan pada server.');
@@ -962,15 +1114,15 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
+server.listen(PORT, HOST, async () => {
   console.log(`Website Desa berjalan pada http://${HOST}:${PORT}`);
-  if (countUsers() === 0) console.log('Belum ada admin. Buat akun dari halaman admin pada perangkat server (localhost) atau set ADMIN_USERNAME dan ADMIN_PASSWORD.');
+  if (await countUsers() === 0) console.log('Belum ada admin. Buat akun dari halaman admin pada perangkat server (localhost) atau set ADMIN_USERNAME dan ADMIN_PASSWORD.');
   console.log(`Database: ${DB_PATH}`);
 });
 
 function shutdown() {
-  server.close(() => {
-    db.close();
+  server.close(async () => {
+    await db.close();
     process.exit(0);
   });
   setTimeout(() => process.exit(1), 5000).unref();
