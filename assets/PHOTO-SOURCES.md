@@ -1,6 +1,6 @@
 # Sumber foto contoh
 
-Foto disertakan sebagai ilustrasi untuk pratinjau, bukan dokumentasi desa Wanasari. Ganti dengan foto yang dimiliki desa atau memiliki izin penggunaan yang sesuai sebelum peluncuran.
+Foto disertakan sebagai ilustrasi untuk pratinjau, bukan dokumentasi Desa Setiawangi. Ganti foto hero dengan panorama desa yang benar dan ganti foto lain dengan dokumentasi yang dimiliki desa atau memiliki izin penggunaan yang sesuai sebelum peluncuran.
 
 | File | Sumber |
 | --- | --- |

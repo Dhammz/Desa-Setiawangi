@@ -4,16 +4,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
-    "build": "vite build"
+    "dev": "npm run build:tailwind && npm run build:hero && vite --host 0.0.0.0",
+    "build:tailwind": "tailwindcss -c ./tailwind.config.cjs -i ./tailwind.input.css -o ./tailwind.css --minify",
+    "build:hero": "esbuild ./hero-map.js --bundle --format=esm --target=es2022 --minify --outfile=./hero-map.bundle.js",
+    "build": "npm run build:tailwind && npm run build:hero && vite build"
   },
   "dependencies": {
-    "@vercel/blob": "^2.9.0"
+    "@vercel/blob": "^2.9.0",
+    "three": "^0.187.0"
   },
   "overrides": {
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "vite": "^8.4.1"
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^3.4.17",
+    "vite": "^7.3.8"
   }
 }

@@ -1,4 +1,4 @@
-# Website Desa Wanasari
+# Website Profil Desa Setiawangi
 
 Template website profil dan layanan desa berdasarkan PRD `PRD_Website_Desa_Tema_Alam.docx`.
 
@@ -53,11 +53,12 @@ Script membaca `data/desa.sqlite`, menyalin pengguna, konten, pengaturan, dan au
 
 - Halaman publik responsif berisi profil, pemerintahan, berita/pengumuman, potensi desa, layanan, agenda, galeri, dan kontak.
 - Pencarian berita, filter kategori, detail berita/layanan/potensi, dan galeri foto.
-- Hero menggunakan gambar fallback; video MP4/WebM dapat diunggah (maksimal 50 MB) atau ditautkan melalui URL HTTPS. Video tidak bersuara dan mengikuti preferensi reduced motion serta penghematan data.
+- Hero responsif memakai utilitas Tailwind CSS dan model wilayah 3D Three.js dari poligon GeoJSON Setiawangi yang diberikan. Permukaan model memakai tile peta OpenStreetMap dengan atribusi, serta pin interaktif Pusat Pemukiman dan Curug Tonjong.
+- Build frontend menghasilkan `tailwind.css` dan `hero-map.bundle.js`. Untuk memperbarui keduanya secara lokal, jalankan `npm install` lalu `npm run build` dari folder `web/`; Vercel menjalankan build service frontend saat deployment.
 - Dashboard dengan login, sesi tersimpan, pembatasan peran dan percobaan login, serta jejak audit.
 - CRUD berita, halaman profil/pemerintahan, agenda, layanan, potensi, dan galeri; pengaturan identitas, kontak, kanal sosial, hero; pengelolaan pengguna dan peran.
 - Media diperiksa berdasarkan ukuran, tipe, dan tanda tangan file.
 
 ## Konten yang perlu diganti
 
-Nama **Desa Wanasari**, berita, agenda, alamat, kontak, SOP layanan, dan foto adalah data contoh, bukan informasi resmi. Verifikasi dan ganti semuanya sebelum publikasi. Sumber foto ilustrasi dicatat di [`assets/PHOTO-SOURCES.md`](assets/PHOTO-SOURCES.md). Jangan memasukkan data pribadi warga ke dalam konten publik.
+Berita, agenda, alamat kantor rinci, kontak, SOP layanan, dan foto adalah data contoh, bukan informasi resmi. Foto hero yang ada berasal dari Unsplash dan bukan foto Desa Setiawangi; ganti dengan foto panorama desa yang berizin sebelum publikasi. Sumber foto ilustrasi dicatat di [`assets/PHOTO-SOURCES.md`](assets/PHOTO-SOURCES.md). Jangan memasukkan data pribadi warga ke dalam konten publik.

@@ -228,7 +228,7 @@ async function seedData() {
     for (const item of gallery) await insert.run(...item, nowIso());
   }
   const defaults = {
-    villageName: 'Desa Wanasari', location: 'DESA WANASARI · INDONESIA',
+    villageName: 'Desa Setiawangi', location: 'DESA SETIAWANGI - KABUPATEN TASIKMALAYA',
     heroTitle: 'Kenali desa,\ntemukan ceritanya.',
     heroDescription: 'Ruang untuk mengenal kehidupan, layanan, dan potensi yang tumbuh bersama masyarakat desa.',
     heroImage: '/assets/hero-sawah.jpg', heroVideo: '',
@@ -238,6 +238,9 @@ async function seedData() {
   };
   const putSetting = db.prepare('INSERT OR IGNORE INTO site_settings (key,value,updated_at) VALUES (?,?,?)');
   for (const [key, value] of Object.entries(defaults)) await putSetting.run(key, value, nowIso());
+  const migrateLegacySetting = db.prepare('UPDATE site_settings SET value=?, updated_at=? WHERE key=? AND value=?');
+  await migrateLegacySetting.run('Desa Setiawangi', nowIso(), 'villageName', 'Desa Wanasari');
+  await migrateLegacySetting.run('DESA SETIAWANGI - KABUPATEN TASIKMALAYA', nowIso(), 'location', 'DESA WANASARI · INDONESIA');
 }
 
 await seedData();

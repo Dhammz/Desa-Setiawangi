@@ -5,13 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#173b2b">
   <meta name="description" content="Jelajahi profil, informasi layanan, berita, agenda, dan potensi desa.">
+  <meta name="map-imagery-tiles" content="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}">
+  <meta name="map-road-tiles" content="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}">
+  <meta name="map-label-tiles" content="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}">
   <meta property="og:title" content="Desa Setiawangi — Cerita, layanan, dan potensi desa">
   <meta property="og:description" content="Satu ruang informasi untuk mengenal desa dan masyarakatnya.">
   <meta property="og:type" content="website">
   <title>Desa Setiawangi — Cerita, layanan, dan potensi desa</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="tailwind.css">
   <link rel="stylesheet" href="styles.css">
-  <script src="app.js" defer></script>
+  <script type="module" src="app.js"></script>
+  <script type="module" src="hero-map.bundle.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#konten">Lewati ke konten</a>
@@ -45,15 +50,24 @@
   </header>
 
   <main id="konten">
-    <section class="hero" id="beranda" aria-labelledby="hero-title">
+    <section class="hero tw-relative tw-isolate tw-grid tw-grid-cols-1 tw-items-center tw-overflow-hidden lg:tw-grid-cols-[45%_55%]" id="beranda" aria-labelledby="hero-title">
       <img class="hero-poster" id="hero-poster" src="/assets/hero-sawah.jpg" alt="Pemandangan desa di Indonesia dengan hamparan sawah dan perbukitan, foto contoh" fetchpriority="high">
       <video class="hero-video" id="hero-video" muted loop playsinline preload="none" aria-hidden="true"></video>
       <div class="hero-shade" aria-hidden="true"></div>
       <div class="hero-grain" aria-hidden="true"></div>
 
-      <div class="hero-inner page-shell">
+      <div class="hero-map-shadow" aria-hidden="true"></div>
+      <div class="hero-map-stage" id="hero-map-stage">
+        <canvas class="hero-map-canvas" id="hero-map-canvas" tabindex="0" role="img" aria-label="Model peta 3D wilayah Desa Setiawangi. Geser untuk memutar dan miringkan peta."></canvas>
+        <div class="hero-map-fallback" id="hero-map-fallback" hidden>Peta 3D tidak tersedia di perangkat ini.</div>
+        <div class="hero-map-tooltip" id="hero-map-tooltip" role="status" aria-live="polite" hidden></div>
+        <div class="hero-map-caption"><span>WILAYAH 3D · GEOJSON</span><small>Geser untuk memutar · Scroll untuk zoom</small></div>
+        <div class="hero-map-attribution"><a href="https://support.esri.com/en-us/knowledge-base/what-is-the-correct-way-to-cite-an-arcgis-online-basema-000012040" target="_blank" rel="noopener noreferrer">Imagery © Esri, Vantor, Earthstar Geographics, and the GIS User Community</a><span> · </span><a href="https://doc.arcgis.com/en/data-appliance/7.2/maps/world-transportation.htm" target="_blank" rel="noopener noreferrer">Roads &amp; labels © Esri, HERE, Garmin, OpenStreetMap contributors</a></div>
+      </div>
+
+      <div class="hero-inner page-shell tw-relative tw-z-10 tw-mx-auto tw-grid tw-w-full tw-max-w-screen-xl tw-grid-cols-1 tw-items-center lg:tw-grid-cols-[45%_55%]">
         <div class="hero-copy">
-          <p class="eyebrow eyebrow-light"><span class="eyebrow-line"></span><span id="hero-location">DESA SETIAWANGI · INDONESIA</span></p>
+          <p class="eyebrow eyebrow-light"><span class="eyebrow-line"></span><span id="hero-location">DESA SETIAWANGI - KABUPATEN TASIKMALAYA</span></p>
           <h1 id="hero-title">Kenali desa,<br><em>temukan ceritanya.</em></h1>
           <p class="hero-description" id="hero-description">Ruang untuk mengenal kehidupan, layanan, dan potensi yang tumbuh bersama masyarakat desa.</p>
           <div class="hero-actions">
