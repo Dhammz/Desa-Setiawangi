@@ -1,0 +1,12 @@
+{
+  "name": "website-profil-desa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.5.0"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}
