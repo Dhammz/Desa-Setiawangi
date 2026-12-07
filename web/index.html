@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="tailwind.css">
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="app.js"></script>
-  <script type="module" src="hero-map.bundle.js"></script>
+  <script type="module" src="hero-map-loader.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#konten">Lewati ke konten</a>
@@ -38,11 +38,12 @@
 
       <nav class="main-nav" id="main-nav" aria-label="Navigasi utama">
         <a class="nav-link is-active" href="#beranda">Beranda</a>
-        <a class="nav-link" href="#profil">Profil</a>
-        <a class="nav-link" href="#pemerintahan">Pemerintahan</a>
-        <a class="nav-link" href="#berita">Informasi</a>
-        <a class="nav-link" href="#potensi">Potensi</a>
+        <a class="nav-link" href="#profil-desa">Profil Desa</a>
+        <a class="nav-link" href="#struktur-pemerintahan">Struktur Pemerintahan</a>
+        <a class="nav-link" href="#galeri-desa">Galeri Desa</a>
         <a class="nav-link" href="#layanan">Layanan</a>
+        <a class="nav-link" href="#berita">Berita</a>
+        <a class="nav-link" href="#potensi">Potensi Desa</a>
         <a class="nav-link" href="#kontak">Kontak</a>
         <a class="nav-cta" href="#layanan">Butuh bantuan? <span aria-hidden="true">↗</span></a>
       </nav>
@@ -124,13 +125,84 @@
           <h2 class="section-heading" id="profile-title">Akar yang kuat,<br><em>langkah yang terbuka.</em></h2>
           <p class="body-copy">Setiap desa punya kisah dan keunikan. Di sini, tradisi dan semangat gotong royong berjalan berdampingan dengan gagasan baru untuk masa depan.</p>
           <div class="profile-facts">
-            <div class="fact-row"><span class="fact-label">SEJARAH</span><span class="fact-text">Kisah yang membentuk desa</span><a href="#profil" data-page-id="sejarah" aria-label="Lihat sejarah desa">↗</a></div>
-            <div class="fact-row"><span class="fact-label">VISI & MISI</span><span class="fact-text">Arah dan cita-cita bersama</span><a href="#profil" data-page-id="visi-misi" aria-label="Lihat visi dan misi">↗</a></div>
+            <div class="fact-row"><span class="fact-label">SEJARAH</span><span class="fact-text">Kisah yang membentuk desa</span><a href="#profil-desa" aria-label="Lihat sejarah desa">↗</a></div>
+            <div class="fact-row"><span class="fact-label">VISI & MISI</span><span class="fact-text">Arah dan cita-cita bersama</span><a href="#profil-desa" aria-label="Lihat visi dan misi">↗</a></div>
             <div class="fact-row"><span class="fact-label">WILAYAH</span><span class="fact-text">Letak dan kondisi geografis</span><a href="#profil" data-page-id="geografi" aria-label="Lihat kondisi geografis desa">↗</a></div>
             <div class="fact-row"><span class="fact-label">DEMOGRAFI</span><span class="fact-text">Ringkasan data penduduk</span><a href="#profil" data-page-id="demografi" aria-label="Lihat demografi desa">↗</a></div>
           </div>
-          <a class="text-link" href="#pemerintahan">Kenali profil desa <span aria-hidden="true">↗</span></a>
+          <a class="text-link" href="#profil-desa">Kenali profil desa <span aria-hidden="true">↗</span></a>
         </div>
+      </div>
+    </section>
+
+    <section class="village-profile-section section-pad" id="profil-desa" aria-labelledby="village-profile-title">
+      <div class="page-shell">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="#beranda">Beranda</a><span aria-hidden="true">/</span><span>Profil Desa</span></nav>
+        <div class="village-profile-hero">
+          <div class="village-profile-copy">
+            <p class="eyebrow"><span class="eyebrow-line"></span> PROFIL DESA SETIAWANGI</p>
+            <h2 class="section-heading" id="village-profile-title">Mengenal akar,<br><em>merawat masa depan.</em></h2>
+            <p class="body-copy">Mengenal Sejarah, Visi, Misi, dan Identitas Desa Setiawangi.</p>
+            <div class="profile-location"><span aria-hidden="true">⌖</span> Kecamatan Jatiwaras, Kabupaten Tasikmalaya <i></i> Data 2026</div>
+          </div>
+          <figure class="village-profile-image"><img src="/assets/potensi-alam.jpg" alt="Ilustrasi suasana alam pedesaan; foto contoh, bukan dokumentasi Desa Setiawangi" loading="lazy"><figcaption>Ilustrasi suasana alam pedesaan</figcaption></figure>
+        </div>
+
+        <div class="profile-history-grid">
+          <article class="history-story">
+            <p class="eyebrow"><span class="eyebrow-line"></span> SEJARAH DESA</p>
+            <h3>Sejarah Berdirinya<br><em>Desa Setiawangi</em></h3>
+            <p>Setiawangi awalnya merupakan daerah yang berada di bawah pemerintahan Desa Kaputihan. Namun, karena adanya keinginan masyarakat untuk memisahkan diri dan membangun pemerintahan yang mandiri, maka pada tahun 1985 Desa Setiawangi resmi didirikan.</p>
+            <div class="founding-year"><strong>1985</strong><span>Desa Setiawangi resmi didirikan</span></div>
+          </article>
+          <div class="leadership-history">
+            <div class="profile-subheading"><div><p class="eyebrow"><span class="eyebrow-line"></span> PERJALANAN KEPEMIMPINAN</p><h3>Riwayat Kepemimpinan Desa Setiawangi</h3></div><span class="profile-count">10 periode</span></div>
+            <ol class="leadership-timeline">
+              <li><span class="timeline-period">1985–1987</span><div><strong>Karsono</strong><small>Penjabat Sementara</small></div></li>
+              <li><span class="timeline-period">1987–1995</span><div><strong>Karsono</strong><small>Penjabat Sementara</small></div></li>
+              <li><span class="timeline-period">1995–2003</span><div><strong>Karsono</strong><small>Kepala Desa Terpilih</small></div></li>
+              <li><span class="timeline-period">2003–2008</span><div><strong>Endang Saepul Ahmad</strong><small>Kepala Desa</small></div></li>
+              <li><span class="timeline-period">2008–2014</span><div><strong>Endang Saepul Ahmad</strong><small>Kepala Desa</small></div></li>
+              <li><span class="timeline-period">September 2014–Oktober 2014</span><div><strong>Timan</strong><small>Pelaksana Tugas</small></div></li>
+              <li><span class="timeline-period">Oktober 2014–Maret 2015</span><div><strong>Aten Surya, S.IP</strong><small>Penjabat Sementara</small></div></li>
+              <li><span class="timeline-period">2015–2020</span><div><strong>Emil Fahmi As</strong><small>Kepala Desa</small></div></li>
+              <li><span class="timeline-period">April 2021–Juni 2021</span><div><strong>Nurman</strong><small>PLT Kepala Desa</small></div></li>
+              <li><span class="timeline-period">2021–Sekarang</span><div><strong>Emil Fahmi As</strong><small>Kepala Desa</small></div></li>
+            </ol>
+          </div>
+        </div>
+
+        <section class="vision-section" aria-labelledby="vision-title">
+          <div class="vision-statement"><p class="eyebrow eyebrow-light"><span class="eyebrow-line"></span> VISI DESA</p><h3 id="vision-title">“MELAYANI MASYARAKAT DESA SETIAWANGI SECARA MENYELURUH DEMI TERWUJUDNYA DESA SETIAWANGI YANG MAJU, MANDIRI, SEHAT DAN SEJAHTERA.”</h3></div>
+          <div class="vision-values">
+            <article><span class="vision-icon" aria-hidden="true">↗</span><h4>Maju</h4><p>Masyarakat yang mampu menguasai ilmu pengetahuan dan teknologi agar setara dengan desa lainnya dan tidak tertinggal.</p></article>
+            <article><span class="vision-icon" aria-hidden="true">⌂</span><h4>Mandiri</h4><p>Masyarakat yang mampu mewujudkan kehidupan dengan mengandalkan kekuatan dan kemampuan sendiri.</p></article>
+            <article><span class="vision-icon" aria-hidden="true">✳</span><h4>Sehat</h4><p>Masyarakat yang mampu mewujudkan kondisi sehat lahir dan batin.</p></article>
+            <article><span class="vision-icon" aria-hidden="true">♡</span><h4>Sejahtera</h4><p>Masyarakat yang tercukupi kebutuhan pokoknya, yaitu sandang, pangan, dan papan.</p></article>
+          </div>
+        </section>
+
+        <section class="mission-section" aria-labelledby="mission-title">
+          <div class="profile-subheading"><div><p class="eyebrow"><span class="eyebrow-line"></span> ARAH PEMBANGUNAN</p><h3 id="mission-title">Misi Desa</h3></div><p class="body-copy">Langkah bersama untuk mewujudkan visi Desa Setiawangi.</p></div>
+          <ol class="mission-list">
+            <li><span>01</span><p>Mengoptimalkan kinerja Perangkat Desa secara maksimal sesuai tugas pokok dan fungsi Perangkat Desa.</p></li>
+            <li><span>02</span><p>Mengoptimalkan penggunaan anggaran desa sesuai peruntukan serta kebutuhan masyarakat.</p></li>
+            <li><span>03</span><p>Mewujudkan koordinasi antar lembaga desa demi terciptanya harmonisasi Pemerintahan Desa yang solid, kondusif, dan transparan.</p></li>
+            <li><span>04</span><p>Memaksimalkan sarana dan prasarana umum yang sangat dibutuhkan oleh masyarakat.</p></li>
+            <li><span>05</span><p>Meningkatkan sumber daya manusia (SDM) melalui pembinaan kepemudaan, olahraga, dan keagamaan.</p></li>
+          </ol>
+        </section>
+
+        <section class="village-stats-section" aria-labelledby="village-stats-title">
+          <div class="profile-subheading"><div><p class="eyebrow"><span class="eyebrow-line"></span> DESA DALAM ANGKA</p><h3 id="village-stats-title">Data Singkat Desa</h3></div><span class="profile-count">Tahun 2026</span></div>
+          <div class="village-stats-grid">
+            <article><span aria-hidden="true">⌖</span><strong>914,575</strong><small>hektar</small><p>Luas Wilayah</p></article>
+            <article><span aria-hidden="true">♙</span><strong>5.001</strong><small>jiwa</small><p>Jumlah Penduduk</p></article>
+            <article><span aria-hidden="true">⌂</span><strong>4</strong><small>dusun</small><p>Jumlah Dusun</p></article>
+            <article><span aria-hidden="true">⇄</span><strong>28 / 08</strong><small>RT / RW</small><p>Wilayah RT dan RW</p></article>
+            <article><span aria-hidden="true">▦</span><strong>46185</strong><small>kode pos</small><p>Kode Pos</p></article>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -139,10 +211,10 @@
         <div class="section-topline"><p class="eyebrow"><span class="eyebrow-line"></span> HADIR UNTUK WARGA</p><span class="section-note">INFORMASI MUDAH, PELAYANAN DEKAT</span></div>
         <div class="services-heading-row"><h2 class="section-heading" id="services-title">Layanan<br><em>untuk kebutuhanmu.</em></h2><p class="body-copy services-intro">Temukan informasi persyaratan dan alur layanan administrasi desa sebelum berkunjung ke kantor.</p></div>
         <div class="service-grid" id="service-grid">
-          <a class="service-card" href="#service-detail" data-service="Surat pengantar"><span class="service-icon" aria-hidden="true">↗</span><span class="service-card-bottom"><span class="service-number">LAYANAN 01</span><strong>Surat pengantar</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>
-          <a class="service-card" href="#service-detail" data-service="Surat keterangan"><span class="service-icon" aria-hidden="true">⌑</span><span class="service-card-bottom"><span class="service-number">LAYANAN 02</span><strong>Surat keterangan</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>
-          <a class="service-card" href="#service-detail" data-service="Administrasi warga"><span class="service-icon" aria-hidden="true">⌂</span><span class="service-card-bottom"><span class="service-number">LAYANAN 03</span><strong>Administrasi warga</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>
-          <a class="service-card service-card-featured" href="#service-detail" data-service="Konsultasi layanan"><span class="service-icon" aria-hidden="true">✳</span><span class="service-card-bottom"><span class="service-number">KAMI SIAP MEMBANTU</span><strong>Belum tahu harus mulai dari mana?</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>
+          <a class="service-card" href="#layanan" data-service="Surat pengantar"><span class="service-icon" aria-hidden="true">↗</span><span class="service-card-bottom"><span class="service-number">LAYANAN 01</span><strong>Surat pengantar</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>
+          <a class="service-card" href="#layanan" data-service="Surat keterangan"><span class="service-icon" aria-hidden="true">⌑</span><span class="service-card-bottom"><span class="service-number">LAYANAN 02</span><strong>Surat keterangan</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>
+          <a class="service-card" href="#layanan" data-service="Administrasi warga"><span class="service-icon" aria-hidden="true">⌂</span><span class="service-card-bottom"><span class="service-number">LAYANAN 03</span><strong>Administrasi warga</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>
+          <a class="service-card service-card-featured" href="#layanan" data-service="Konsultasi layanan"><span class="service-icon" aria-hidden="true">✳</span><span class="service-card-bottom"><span class="service-number">KAMI SIAP MEMBANTU</span><strong>Belum tahu harus mulai dari mana?</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>
         </div>
         <p class="service-disclaimer">Jenis layanan, persyaratan, dan jam pelayanan perlu disesuaikan dengan ketentuan resmi desa.</p>
       </div>
@@ -179,18 +251,75 @@
           <div class="agenda-list" id="agenda-list"></div>
         </div>
         <div class="gallery-column" id="galeri">
-          <div class="gallery-top"><p class="eyebrow"><span class="eyebrow-line"></span> SECUIL SUASANA</p><button class="mini-link gallery-open" type="button">Buka galeri <span aria-hidden="true">↗</span></button></div>
-          <button class="gallery-main gallery-open" type="button" data-full-image="/assets/galeri-desa.jpg" aria-label="Buka foto suasana desa">
-            <img src="/assets/galeri-desa.jpg" alt="Pemandangan permukiman desa dengan latar persawahan, foto contoh" loading="lazy">
-            <span class="gallery-caption"><span>Ruang yang menyatukan</span><span class="gallery-play" aria-hidden="true">↗</span></span>
-          </button>
-          <div class="gallery-thumbs"><button class="gallery-thumb gallery-open" type="button" data-full-image="/assets/hero-sawah.jpg" aria-label="Buka foto area persawahan"><img src="/assets/hero-sawah.jpg" alt="Hamparan sawah" loading="lazy"></button><button class="gallery-thumb gallery-open" type="button" data-full-image="/assets/potensi-alam.jpg" aria-label="Buka foto alam desa"><img src="/assets/potensi-alam.jpg" alt="Petani bekerja di sawah" loading="lazy"></button><button class="gallery-thumb gallery-open" type="button" data-full-image="/assets/potensi-pertanian.jpg" aria-label="Buka foto hasil panen sayuran"><img src="/assets/potensi-pertanian.jpg" alt="Hasil panen sayuran, foto contoh" loading="lazy"></button><span class="gallery-more">+ foto lainnya</span></div>
+          <div class="gallery-top"><p class="eyebrow"><span class="eyebrow-line"></span> SECUIL SUASANA</p><a class="mini-link" href="#galeri-desa">Buka galeri <span aria-hidden="true">↗</span></a></div>
+          <button class="gallery-main gallery-open" type="button" aria-label="Buka foto galeri" hidden></button>
+          <div class="gallery-thumbs"><span class="gallery-more">Dokumentasi desa akan ditampilkan di sini.</span></div>
         </div>
       </div>
     </section>
 
-    <section class="government-section" id="pemerintahan" aria-labelledby="gov-title">
-      <div class="page-shell government-inner"><div><p class="eyebrow eyebrow-light"><span class="eyebrow-line"></span> PEMERINTAH DESA</p><h2 class="section-heading" id="gov-title">Mengabdi dengan<br><em>sepenuh hati.</em></h2></div><div class="government-copy"><p>Kenali perangkat dan lembaga desa yang bekerja bersama masyarakat untuk menjaga pelayanan dan kehidupan desa.</p><a class="button button-outline-light" href="#pemerintahan" data-page-id="struktur-pemerintahan">Kenali pemerintahan desa <span class="button-arrow" aria-hidden="true">↗</span></a></div><div class="government-watermark" aria-hidden="true">W</div></div>
+    <section class="organization-section section-pad" id="struktur-pemerintahan" aria-labelledby="organization-title">
+      <div class="page-shell">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="#beranda">Beranda</a><span aria-hidden="true">/</span><span>Struktur Pemerintahan</span></nav>
+        <div class="organization-heading"><div><p class="eyebrow"><span class="eyebrow-line"></span> PEMERINTAH DESA SETIAWANGI</p><h2 class="section-heading" id="organization-title">Struktur Pemerintahan<br><em>Desa Setiawangi</em></h2></div><p class="body-copy">Perangkat desa yang menjalankan pemerintahan dan pelayanan bersama masyarakat.</p></div>
+
+        <div class="organization-chart" aria-label="Bagan organisasi Pemerintah Desa Setiawangi">
+          <div class="org-level org-level-leader">
+            <article class="organization-card organization-card-leader"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/Kades.jpeg" alt="Foto Emil Fahmi As, Kepala Desa" loading="lazy"><span class="org-avatar-fallback" hidden>EFA</span></div><div class="org-card-copy"><span class="org-role">Kepala Desa</span><h3>Emil Fahmi As</h3></div></article>
+          </div>
+          <div class="org-stem" aria-hidden="true"></div>
+          <div class="org-level org-level-secretary">
+            <article class="organization-card organization-card-secretary"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/nurman.jpeg" alt="Foto Nurman, Sekretaris Desa" loading="lazy"><span class="org-avatar-fallback" hidden>N</span></div><div class="org-card-copy"><span class="org-role">Sekretaris Desa</span><h3>Nurman</h3></div></article>
+          </div>
+          <div class="org-stem org-stem-wide" aria-hidden="true"></div>
+
+          <section class="org-team-group" aria-labelledby="org-team-title">
+            <h3 class="org-group-title" id="org-team-title">Kepala Urusan dan Seksi</h3>
+            <div class="org-team-columns">
+              <div class="org-team-column"><h4>Kepala Urusan</h4><div class="org-team-grid">
+                <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/irfan.jpeg" alt="Foto Irfan Ruspandi, Kepala Urusan Tata Usaha" loading="lazy"><span class="org-avatar-fallback" hidden>IR</span></div><div class="org-card-copy"><span class="org-role">Kepala Urusan Tata Usaha</span><h3>Irfan Ruspandi</h3></div></article>
+                <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/asep.jpeg" alt="Foto Asep Yusup Haeruman, Kepala Urusan Keuangan" loading="lazy"><span class="org-avatar-fallback" hidden>AYH</span></div><div class="org-card-copy"><span class="org-role">Kepala Urusan Keuangan</span><h3>Asep Yusup Haeruman</h3></div></article>
+                <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://ui-avatars.com/api/?name=Perencanaan&background=9333ea&color=fff" alt="Avatar peran Kepala Urusan Perencanaan" loading="lazy"><span class="org-avatar-fallback" hidden>R</span></div><div class="org-card-copy"><span class="org-role">Kepala Urusan Perencanaan</span><h3>Ruhyan</h3></div></article>
+              </div></div>
+              <div class="org-team-column"><h4>Seksi</h4><div class="org-team-grid">
+                <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/farid.jpg" alt="Foto Ishak Farid, Seksi Pemerintahan" loading="lazy"><span class="org-avatar-fallback" hidden>IF</span></div><div class="org-card-copy"><span class="org-role">Seksi Pemerintahan</span><h3>Ishak Farid</h3></div></article>
+                <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/maya.jpeg" alt="Foto Ai Maya Nurmayanti, Seksi Kesejahteraan dan Pembangunan" loading="lazy"><span class="org-avatar-fallback" hidden>AMN</span></div><div class="org-card-copy"><span class="org-role">Seksi Kesejahteraan dan Pembangunan</span><h3>Ai Maya Nurmayanti</h3></div></article>
+                <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/tati.jpeg" alt="Foto Tati Hartati, Seksi Pelayanan" loading="lazy"><span class="org-avatar-fallback" hidden>TH</span></div><div class="org-card-copy"><span class="org-role">Seksi Pelayanan</span><h3>Tati Hartati</h3></div></article>
+              </div></div>
+            </div>
+          </section>
+
+          <div class="org-stem org-stem-region" aria-hidden="true"></div>
+          <section class="org-region-group" aria-labelledby="org-region-title">
+            <div class="org-group-heading"><h3 class="org-group-title" id="org-region-title">Kepala Kewilayahan</h3><span>4 wilayah</span></div>
+            <div class="org-region-grid">
+              <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/yayat.jpeg" alt="Foto Yayat Nurhayat, Kewilayahan Cilangkap" loading="lazy"><span class="org-avatar-fallback" hidden>YN</span></div><div class="org-card-copy"><span class="org-role">Kewilayahan Cilangkap</span><h3>Yayat Nurhayat</h3></div></article>
+              <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/dian.jpeg" alt="Foto Dian, Kewilayahan Leuwihieum" loading="lazy"><span class="org-avatar-fallback" hidden>D</span></div><div class="org-card-copy"><span class="org-role">Kewilayahan Leuwihieum</span><h3>Dian</h3></div></article>
+              <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://ui-avatars.com/api/?name=Iin&background=16a34a&color=fff" alt="Avatar Iin Sodikin, Kewilayahan Sukasari" loading="lazy"><span class="org-avatar-fallback" hidden>IS</span></div><div class="org-card-copy"><span class="org-role">Kewilayahan Sukasari</span><h3>Iin Sodikin</h3></div></article>
+              <article class="organization-card"><div class="org-photo"><img data-org-photo src="https://desasetiawangi.byethost22.com/struktur/ohan.jpeg" alt="Foto Ohan, Kewilayahan Tanjungsari" loading="lazy"><span class="org-avatar-fallback" hidden>O</span></div><div class="org-card-copy"><span class="org-role">Kewilayahan Tanjungsari</span><h3>Ohan</h3></div></article>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section class="public-gallery-section section-pad" id="galeri-desa" aria-labelledby="public-gallery-title">
+      <div class="page-shell">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="#beranda">Beranda</a><span aria-hidden="true">/</span><span>Galeri Desa</span></nav>
+        <div class="gallery-page-heading"><div><p class="eyebrow"><span class="eyebrow-line"></span> DOKUMENTASI DESA</p><h2 class="section-heading" id="public-gallery-title">Galeri Desa<br><em>Setiawangi.</em></h2></div><p class="body-copy">Dokumentasi berbagai kegiatan, potensi, pembangunan, dan kehidupan masyarakat Desa Setiawangi.</p></div>
+        <div class="public-gallery-filters" role="group" aria-label="Filter kategori galeri">
+          <button class="gallery-filter is-selected" type="button" data-gallery-filter="Semua">Semua</button>
+          <button class="gallery-filter" type="button" data-gallery-filter="Kegiatan Desa">Kegiatan Desa</button>
+          <button class="gallery-filter" type="button" data-gallery-filter="Pembangunan Desa">Pembangunan Desa</button>
+          <button class="gallery-filter" type="button" data-gallery-filter="Lingkungan dan Alam">Lingkungan dan Alam</button>
+          <button class="gallery-filter" type="button" data-gallery-filter="Kegiatan Masyarakat">Kegiatan Masyarakat</button>
+          <button class="gallery-filter" type="button" data-gallery-filter="Infrastruktur Desa">Infrastruktur Desa</button>
+          <button class="gallery-filter" type="button" data-gallery-filter="Lainnya">Lainnya</button>
+        </div>
+        <div class="public-gallery-grid" id="public-gallery-grid" aria-live="polite"></div>
+        <p class="gallery-loading" id="public-gallery-loading" role="status">Memuat dokumentasi desa…</p>
+        <div class="gallery-empty-state" id="public-gallery-empty" hidden><span aria-hidden="true">▧</span><h3 id="public-gallery-empty-title">Dokumentasi sedang disiapkan</h3><p id="public-gallery-empty-copy">Foto kegiatan dan suasana Desa Setiawangi akan ditampilkan setelah dokumentasi terverifikasi ditambahkan.</p></div>
+      </div>
     </section>
 
     <section class="contact-section section-pad" id="kontak" aria-labelledby="contact-title">
@@ -204,13 +333,13 @@
   </main>
 
   <footer class="site-footer">
-    <div class="page-shell footer-main"><div class="footer-brand"><a class="brand brand-footer" href="#beranda"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><path d="M38.4 8.6C25 8.3 12.1 12.5 9 23.4c-2 7.1 2.3 12.6 8.8 13.5 11.5 1.5 19.3-10.1 20.6-28.3Z" fill="currentColor"/><path d="M10.2 40c4.8-9 12.3-15.8 23.1-21.5" stroke="#F6F5EC" stroke-width="2.4" stroke-linecap="round"/></svg></span><span class="brand-copy"><span class="brand-overline">PEMERINTAH DESA</span><span class="brand-name">Setiawangi<span class="brand-period">.</span></span></span></a><p>Merawat alam, menguatkan kebersamaan,<br>menumbuhkan harapan.</p></div><div class="footer-links"><div><span class="footer-heading">JELAJAHI</span><a href="#profil">Profil desa</a><a href="#pemerintahan">Pemerintahan</a><a href="#potensi">Potensi desa</a></div><div><span class="footer-heading">INFORMASI</span><a href="#berita">Berita & pengumuman</a><a href="#agenda">Agenda desa</a><a href="#layanan">Layanan warga</a></div><div><span class="footer-heading">HUBUNGI</span><a href="#kontak">Kontak kantor</a><a href="#kontak">Lokasi desa</a><a href="mailto:info@desa.id">Email</a><nav class="footer-social-links" id="footer-social-links" aria-label="Kanal media sosial resmi" hidden></nav></div></div></div>
+    <div class="page-shell footer-main"><div class="footer-brand"><a class="brand brand-footer" href="#beranda"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><path d="M38.4 8.6C25 8.3 12.1 12.5 9 23.4c-2 7.1 2.3 12.6 8.8 13.5 11.5 1.5 19.3-10.1 20.6-28.3Z" fill="currentColor"/><path d="M10.2 40c4.8-9 12.3-15.8 23.1-21.5" stroke="#F6F5EC" stroke-width="2.4" stroke-linecap="round"/></svg></span><span class="brand-copy"><span class="brand-overline">PEMERINTAH DESA</span><span class="brand-name">Setiawangi<span class="brand-period">.</span></span></span></a><p>Merawat alam, menguatkan kebersamaan,<br>menumbuhkan harapan.</p></div><div class="footer-links"><div><span class="footer-heading">JELAJAHI</span><a href="#profil-desa">Profil desa</a><a href="#struktur-pemerintahan">Struktur pemerintahan</a><a href="#galeri-desa">Galeri desa</a><a href="#potensi">Potensi desa</a></div><div><span class="footer-heading">INFORMASI</span><a href="#berita">Berita & pengumuman</a><a href="#agenda">Agenda desa</a><a href="#layanan">Layanan warga</a></div><div><span class="footer-heading">HUBUNGI</span><a href="#kontak">Kontak kantor</a><a href="#kontak">Lokasi desa</a><a href="mailto:info@desa.id">Email</a><nav class="footer-social-links" id="footer-social-links" aria-label="Kanal media sosial resmi" hidden></nav></div></div></div>
     <div class="page-shell footer-bottom"><span>© <span id="current-year"></span> Pemerintah Desa Setiawangi <span class="footer-template">· Template konten contoh</span></span><a href="admin.html">Masuk admin <span aria-hidden="true">↗</span></a></div>
   </footer>
 
   <dialog class="content-dialog" id="content-dialog" aria-labelledby="dialog-title"><button class="dialog-close" type="button" aria-label="Tutup">×</button><p class="eyebrow"><span class="eyebrow-line"></span> INFORMASI DESA</p><h2 id="dialog-title"></h2><div class="dialog-body" id="dialog-body"></div><a class="button button-dark" href="#kontak" id="dialog-action">Hubungi kantor desa <span class="button-arrow" aria-hidden="true">↗</span></a></dialog>
 
-  <dialog class="lightbox-dialog" id="lightbox-dialog" aria-label="Tampilan media galeri"><button class="lightbox-close" type="button" aria-label="Tutup galeri">×</button><img id="lightbox-image" src="" alt=""><video id="lightbox-video" controls playsinline hidden></video><p id="lightbox-caption">Galeri suasana desa <span>·</span> Foto contoh, ganti dengan dokumentasi resmi</p></dialog>
+  <dialog class="lightbox-dialog" id="lightbox-dialog" aria-label="Tampilan media galeri"><button class="lightbox-close" type="button" aria-label="Tutup galeri">×</button><button class="lightbox-step lightbox-prev" id="lightbox-prev" type="button" aria-label="Foto sebelumnya">←</button><img id="lightbox-image" src="" alt=""><span class="lightbox-image-fallback" id="lightbox-image-fallback" hidden>Foto tidak dapat dimuat.</span><video id="lightbox-video" controls playsinline hidden></video><div class="lightbox-caption"><strong id="lightbox-title"></strong><span id="lightbox-description"></span></div><button class="lightbox-step lightbox-next" id="lightbox-next" type="button" aria-label="Foto berikutnya">→</button></dialog>
 </body>
 </html>
 

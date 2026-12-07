@@ -113,8 +113,9 @@ await db.exec(`
   CREATE TABLE IF NOT EXISTS gallery (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, media_url TEXT NOT NULL,
     media_type TEXT NOT NULL CHECK(media_type IN ('image','video')),
-    alt_text TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('draft','published','archived')),
-    updated_at TEXT NOT NULL
+    alt_text TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'Lainnya',
+    description TEXT NOT NULL DEFAULT '', date TEXT NOT NULL DEFAULT '', sort_order INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL CHECK(status IN ('draft','published','archived')), updated_at TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS site_settings (
     key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -136,6 +137,24 @@ await db.exec(`
     ip TEXT PRIMARY KEY, count INTEGER NOT NULL, until_at BIGINT NOT NULL
   );
 `);
+
+const galleryColumns = [
+  ['category', "TEXT NOT NULL DEFAULT 'Lainnya'"],
+  ['description', "TEXT NOT NULL DEFAULT ''"],
+  ['date', "TEXT NOT NULL DEFAULT ''"],
+  ['sort_order', 'INTEGER NOT NULL DEFAULT 0']
+];
+if (usePostgres) {
+  for (const [column, definition] of galleryColumns) {
+    await db.exec(`ALTER TABLE gallery ADD COLUMN IF NOT EXISTS ${column} ${definition}`);
+  }
+} else {
+  const existingColumns = new Set((await db.prepare('PRAGMA table_info(gallery)').all()).map((column) => column.name));
+  for (const [column, definition] of galleryColumns) {
+    if (!existingColumns.has(column)) await db.exec(`ALTER TABLE gallery ADD COLUMN ${column} ${definition}`);
+  }
+}
+await db.prepare("UPDATE gallery SET status='draft' WHERE alt_text LIKE ?").run('%foto contoh%');
 
 const nowIso = () => new Date().toISOString();
 const countUsers = async () => Number((await db.prepare('SELECT COUNT(*) AS count FROM users').get()).count);
@@ -255,16 +274,6 @@ async function seedData() {
       ['struktur-pemerintahan', 'Struktur pemerintahan', 'struktur-pemerintahan', 'Pemerintahan', 'Tambahkan nama, jabatan, dan lembaga pemerintahan desa yang telah disetujui untuk dipublikasikan.', 'published']
     ];
     for (const page of pages) await insert.run(...page, nowIso());
-  }
-  if (Number((await db.prepare('SELECT COUNT(*) AS count FROM gallery').get()).count) === 0) {
-    const insert = db.prepare('INSERT OR IGNORE INTO gallery (id,title,media_url,media_type,alt_text,status,updated_at) VALUES (?,?,?,?,?,?,?)');
-    const gallery = [
-      ['galeri-desa', 'Suasana desa', '/assets/galeri-desa.jpg', 'image', 'Pemandangan permukiman desa dengan latar persawahan, foto contoh', 'published'],
-      ['galeri-sawah', 'Hamparan persawahan', '/assets/hero-sawah.jpg', 'image', 'Pemandangan desa dengan hamparan sawah dan perbukitan, foto contoh', 'published'],
-      ['galeri-alam', 'Petani di sawah', '/assets/potensi-alam.jpg', 'image', 'Petani bekerja di sawah, foto contoh', 'published'],
-      ['galeri-panen', 'Hasil pertanian', '/assets/potensi-pertanian.jpg', 'image', 'Hasil panen sayuran, foto contoh', 'published']
-    ];
-    for (const item of gallery) await insert.run(...item, nowIso());
   }
   const defaults = {
     villageName: 'Desa Setiawangi', location: 'DESA SETIAWANGI - KABUPATEN TASIKMALAYA',
@@ -464,7 +473,7 @@ async function listPages({ publicOnly = false } = {}) {
 
 async function listGallery({ publicOnly = false } = {}) {
   const where = publicOnly ? "WHERE status = 'published'" : '';
-  return db.prepare(`SELECT id,title,media_url AS mediaUrl,media_type AS mediaType,alt_text AS altText,status,updated_at AS updatedAt FROM gallery ${where} ORDER BY updated_at DESC`).all();
+  return db.prepare(`SELECT id,title,category,description,date,sort_order AS sortOrder,media_url AS mediaUrl,media_type AS mediaType,alt_text AS altText,status,updated_at AS updatedAt FROM gallery ${where} ORDER BY sort_order,date DESC,updated_at DESC`).all();
 }
 
 function cleanPage(input, existing = null) {
@@ -487,14 +496,23 @@ function cleanGallery(input, existing = null) {
   if (!mediaUrl || (!mediaUrl.startsWith('/assets/') && !mediaUrl.startsWith('/uploads/') && !mediaUrl.startsWith('https://'))) throw new HttpError(400, 'Media harus berasal dari aset lokal atau URL HTTPS.');
   const mediaType = input.mediaType || existing?.media_type || 'image';
   if (!['image','video'].includes(mediaType)) throw new HttpError(400, 'Jenis media galeri tidak valid.');
-  return { id: existing?.id || randomUUID(), title, mediaUrl, mediaType, altText: textField(input.altText, 180), status: validateStatus(input.status || existing?.status || 'draft'), updatedAt: nowIso() };
+  const category = textField(input.category, 40, existing?.category || 'Lainnya') || 'Lainnya';
+  if (!['Kegiatan Desa','Pembangunan Desa','Lingkungan dan Alam','Kegiatan Masyarakat','Infrastruktur Desa','Lainnya'].includes(category)) throw new HttpError(400, 'Kategori galeri tidak valid.');
+  const date = textField(input.date, 10, existing?.date || '');
+  if (date) validateDate(date);
+  const sortOrder = Number(input.sortOrder ?? existing?.sort_order ?? 0);
+  if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 10000) throw new HttpError(400, 'Urutan galeri harus berupa angka 0 sampai 10000.');
+  const altText = textField(input.altText, 180);
+  const status = validateStatus(input.status || existing?.status || 'draft');
+  if (mediaType === 'image' && status === 'published' && !altText) throw new HttpError(400, 'Teks alternatif wajib diisi sebelum foto diterbitkan.');
+  return { id: existing?.id || randomUUID(), title, category, description: textField(input.description, 1000), date, sortOrder, mediaUrl, mediaType, altText, status, updatedAt: nowIso() };
 }
 
 async function saveGallery(item) {
-  await db.prepare(`INSERT INTO gallery (id,title,media_url,media_type,alt_text,status,updated_at) VALUES (?,?,?,?,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET title=excluded.title,media_url=excluded.media_url,media_type=excluded.media_type,alt_text=excluded.alt_text,status=excluded.status,updated_at=excluded.updated_at`)
-    .run(item.id,item.title,item.mediaUrl,item.mediaType,item.altText,item.status,item.updatedAt);
-  return db.prepare('SELECT id,title,media_url AS mediaUrl,media_type AS mediaType,alt_text AS altText,status,updated_at AS updatedAt FROM gallery WHERE id=?').get(item.id);
+  await db.prepare(`INSERT INTO gallery (id,title,media_url,media_type,alt_text,category,description,date,sort_order,status,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET title=excluded.title,media_url=excluded.media_url,media_type=excluded.media_type,alt_text=excluded.alt_text,category=excluded.category,description=excluded.description,date=excluded.date,sort_order=excluded.sort_order,status=excluded.status,updated_at=excluded.updated_at`)
+    .run(item.id,item.title,item.mediaUrl,item.mediaType,item.altText,item.category,item.description,item.date,item.sortOrder,item.status,item.updatedAt);
+  return db.prepare('SELECT id,title,category,description,date,sort_order AS sortOrder,media_url AS mediaUrl,media_type AS mediaType,alt_text AS altText,status,updated_at AS updatedAt FROM gallery WHERE id=?').get(item.id);
 }
 
 function mediaExtension(mime, bytes) {
@@ -996,7 +1014,7 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/admin/gallery') {
     requireRole(session, ['super_admin','content_admin','editor']);
     const input = await readJson(req);
-    if (input.status === 'published') requireRole(session, ['super_admin','editor']);
+    if ((input.status || 'draft') === 'published') requireRole(session, ['super_admin','editor']);
     const item = await saveGallery(cleanGallery(input));
     await audit(session.user.id, 'gallery.created', 'gallery', item.id);
     return json(res, 201, { item });
@@ -1009,7 +1027,7 @@ async function handleApi(req, res, url) {
     if (!existing) throw new HttpError(404, 'Media galeri tidak ditemukan.');
     if (req.method === 'PUT') {
       const input = await readJson(req);
-      if (input.status === 'published') requireRole(session, ['super_admin','editor']);
+      if ((input.status || existing.status) === 'published') requireRole(session, ['super_admin','editor']);
       const item = await saveGallery(cleanGallery(input, existing));
       await audit(session.user.id, 'gallery.updated', 'gallery', id);
       return json(res, 200, { item });

@@ -25,7 +25,7 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS services (id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',requirements TEXT NOT NULL DEFAULT '',procedure TEXT NOT NULL DEFAULT '',service_hours TEXT NOT NULL DEFAULT '',contact TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'published',updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS potentials (id TEXT PRIMARY KEY,title TEXT NOT NULL,category TEXT NOT NULL DEFAULT '',description TEXT NOT NULL DEFAULT '',location TEXT NOT NULL DEFAULT '',contact TEXT NOT NULL DEFAULT '',image TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'published',updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY,title TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,category TEXT NOT NULL DEFAULT '',content TEXT NOT NULL DEFAULT '',status TEXT NOT NULL CHECK(status IN ('draft','published','archived')),updated_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS gallery (id TEXT PRIMARY KEY,title TEXT NOT NULL,media_url TEXT NOT NULL,media_type TEXT NOT NULL CHECK(media_type IN ('image','video')),alt_text TEXT NOT NULL DEFAULT '',status TEXT NOT NULL CHECK(status IN ('draft','published','archived')),updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS gallery (id TEXT PRIMARY KEY,title TEXT NOT NULL,media_url TEXT NOT NULL,media_type TEXT NOT NULL CHECK(media_type IN ('image','video')),alt_text TEXT NOT NULL DEFAULT '',category TEXT NOT NULL DEFAULT 'Lainnya',description TEXT NOT NULL DEFAULT '',date TEXT NOT NULL DEFAULT '',sort_order INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL CHECK(status IN ('draft','published','archived')),updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY,file_name TEXT NOT NULL,file_url TEXT NOT NULL UNIQUE,mime_type TEXT NOT NULL,size INTEGER NOT NULL,alt_text TEXT NOT NULL DEFAULT '',uploaded_by TEXT,created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY,user_id TEXT,action TEXT NOT NULL,entity_type TEXT NOT NULL,entity_id TEXT,created_at TEXT NOT NULL)`,
@@ -40,6 +40,10 @@ const tables = [
 
 try {
   for (const statement of schema) await pg.query(statement);
+  await pg.query("ALTER TABLE gallery ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'Lainnya'");
+  await pg.query("ALTER TABLE gallery ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''");
+  await pg.query("ALTER TABLE gallery ADD COLUMN IF NOT EXISTS date TEXT NOT NULL DEFAULT ''");
+  await pg.query('ALTER TABLE gallery ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0');
 
   for (const [table, conflictKey] of tables) {
     const rows = sqlite.prepare(`SELECT * FROM ${table}`).all();

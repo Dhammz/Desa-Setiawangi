@@ -315,30 +315,63 @@
     $('#gallery-title').value = item?.title || '';
     $('#gallery-alt').value = item?.altText || '';
     $('#gallery-url').value = item?.mediaUrl || '';
+    $('#gallery-category').value = item?.category || 'Kegiatan Desa';
+    $('#gallery-description').value = item?.description || '';
+    $('#gallery-date').value = item?.date || '';
+    $('#gallery-sort-order').value = item?.sortOrder ?? (state.gallery.length ? Math.max(...state.gallery.map((entry) => Number(entry.sortOrder) || 0)) + 1 : 0);
     $('#gallery-status').value = item?.status || 'draft';
     $('#gallery-status option[value="published"]').hidden = !['super_admin','editor'].includes(state.user.role);
     if (state.user.role === 'content_admin' && item?.status === 'published') $('#gallery-status').value = 'draft';
-    $('#gallery-dialog-title').textContent = item ? 'Ubah media' : 'Tambah media';
+    $('#gallery-dialog-title').textContent = item ? 'Ubah foto' : 'Tambah foto';
     galleryDialog.showModal();
   }
   async function saveGallery(event) {
     event.preventDefault();
     const id = $('#gallery-id').value;
     const existing = state.gallery.find((entry) => entry.id === id);
-    const file = $('#gallery-file').files[0];
+    const files = validateGalleryFiles($('#gallery-file'));
     try {
-      let mediaUrl = $('#gallery-url').value.trim() || existing?.mediaUrl || '';
-      let mediaType = existing?.mediaType || 'image';
-      if (file) {
-        const uploaded = await uploadMedia(file, $('#gallery-alt').value.trim() || $('#gallery-title').value.trim());
-        mediaUrl = uploaded.url;
-        mediaType = uploaded.mimeType.startsWith('video/') ? 'video' : 'image';
+      if (id && files.length > 1) throw new Error('Saat mengubah foto, pilih satu file saja.');
+      const title = $('#gallery-title').value.trim();
+      const altText = $('#gallery-alt').value.trim();
+      const common = {
+        category: $('#gallery-category').value,
+        description: $('#gallery-description').value.trim(),
+        date: $('#gallery-date').value,
+        sortOrder: Number($('#gallery-sort-order').value),
+        status: $('#gallery-status').value
+      };
+      if (files.length) {
+        for (const [index, file] of files.entries()) {
+          const filename = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+          const itemAlt = files.length > 1 ? `${altText} — ${filename}`.slice(0, 180) : altText;
+          const uploaded = await uploadMedia(file, itemAlt);
+          const body = {
+            ...common,
+            title: files.length > 1 ? `${title} (${index + 1})`.slice(0, 120) : title,
+            altText: itemAlt,
+            mediaUrl: uploaded.url,
+            mediaType: 'image'
+          };
+          await api('/api/admin/gallery', { method: 'POST', body });
+          showToast(`Mengunggah foto ${index + 1} dari ${files.length}…`);
+        }
+      } else {
+        const body = {
+          ...common,
+          title,
+          altText,
+          mediaUrl: $('#gallery-url').value.trim() || existing?.mediaUrl || '',
+          mediaType: existing?.mediaType || 'image'
+        };
+        if (id) await api(`/api/admin/gallery/${encodeURIComponent(id)}`, { method: 'PUT', body });
+        else await api('/api/admin/gallery', { method: 'POST', body });
       }
-      const body = { title: $('#gallery-title').value.trim(), altText: $('#gallery-alt').value.trim(), mediaUrl, mediaType, status: $('#gallery-status').value };
-      if (id) await api(`/api/admin/gallery/${encodeURIComponent(id)}`, { method: 'PUT', body });
-      else await api('/api/admin/gallery', { method: 'POST', body });
-      galleryDialog.close(); await refresh('gallery'); if (state.user.role === 'super_admin') await refresh('audit'); showToast('Media galeri tersimpan.');
-    } catch (error) { showToast(error.message); }
+      galleryDialog.close(); await refresh('gallery'); if (state.user.role === 'super_admin') await refresh('audit'); showToast(files.length > 1 ? `${files.length} foto tersimpan.` : 'Foto galeri tersimpan.');
+    } catch (error) {
+      if (files.length > 1) { try { await refresh('gallery'); } catch { /* Keep the upload error visible. */ } }
+      showToast(error.message);
+    }
   }
   async function deleteGallery(id) {
     const item = state.gallery.find((entry) => entry.id === id);
@@ -349,7 +382,7 @@
 
   function renderGallery() {
     const canDelete = ['super_admin','content_admin'].includes(state.user.role);
-    $('#gallery-admin-list').innerHTML = state.gallery.map((item) => `<article class="event-admin-row"><div class="recent-thumb">${item.mediaType === 'video' ? '<span class="gallery-video-admin">▶</span>' : `<img src="${escapeHtml(item.mediaUrl)}" alt="" loading="lazy">`}</div><div><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.mediaType === 'video' ? 'Video' : 'Foto')} · ${statusName(item.status)}${item.altText ? ` · ${escapeHtml(item.altText)}` : ''}</p></div><div class="row-actions"><button class="row-action" type="button" data-edit-gallery="${escapeHtml(item.id)}">Ubah</button>${canDelete ? `<button class="row-action" type="button" data-delete-gallery="${escapeHtml(item.id)}">Hapus</button>` : ''}</div></article>`).join('');
+    $('#gallery-admin-list').innerHTML = state.gallery.map((item) => `<article class="event-admin-row"><div class="recent-thumb">${item.mediaType === 'video' ? '<span class="gallery-video-admin">▶</span>' : `<img src="${escapeHtml(item.mediaUrl)}" alt="${escapeHtml(item.altText || item.title)}" loading="lazy">`}</div><div><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.category || 'Lainnya')} · ${item.date ? escapeHtml(dateText(item.date)) : 'Tanggal belum diatur'} · Urutan ${Number(item.sortOrder) || 0} · ${statusName(item.status)}</p></div><div class="row-actions"><button class="row-action" type="button" data-edit-gallery="${escapeHtml(item.id)}">Ubah</button>${canDelete ? `<button class="row-action" type="button" data-delete-gallery="${escapeHtml(item.id)}">Hapus</button>` : ''}</div></article>`).join('');
     $('#empty-gallery').hidden = state.gallery.length > 0;
     $$('[data-edit-gallery]').forEach((button) => button.addEventListener('click', () => openGalleryEditor(button.dataset.editGallery)));
     $$('[data-delete-gallery]').forEach((button) => button.addEventListener('click', () => deleteGallery(button.dataset.deleteGallery)));
@@ -606,6 +639,16 @@
     }
     return file;
   }
+  function validateGalleryFiles(input) {
+    const files = Array.from(input.files || []);
+    const invalid = files.find((file) => !['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 1.5 * 1024 * 1024);
+    if (invalid) {
+      input.value = '';
+      showToast('Pilih foto JPG, PNG, atau WebP maksimal 1,5 MB per file.');
+      return [];
+    }
+    return files;
+  }
   async function saveAppearance(event) {
     event.preventDefault();
     try {
@@ -675,7 +718,7 @@
     $('#setting-video-file').addEventListener('change', () => { pendingVideoFile = validateMediaInput($('#setting-video-file'), 'video'); });
     $('#post-image-file').addEventListener('change', () => validateMediaInput($('#post-image-file'), 'image'));
     $('#potential-image-file').addEventListener('change', () => validateMediaInput($('#potential-image-file'), 'image'));
-    $('#gallery-file').addEventListener('change', () => { const file = $('#gallery-file').files[0]; if (file) validateMediaInput($('#gallery-file'), file.type.startsWith('video/') ? 'video' : 'image'); });
+    $('#gallery-file').addEventListener('change', () => validateGalleryFiles($('#gallery-file')));
     $('#clear-video').addEventListener('click', () => { $('#setting-video').value = ''; pendingVideoFile = null; $('#setting-video-file').value = ''; showToast('Video akan dinonaktifkan setelah perubahan disimpan.'); });
     $('#admin-account').addEventListener('click', () => { $('#account-menu').hidden = !$('#account-menu').hidden; });
     $('#logout-button').addEventListener('click', logout);

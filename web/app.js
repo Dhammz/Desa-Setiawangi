@@ -30,6 +30,10 @@
 
   let siteData = { settings: {}, posts: samplePosts, events: sampleEvents, services: [], potentials: [], pages: [], gallery: [] };
   let publicDataLoaded = false;
+  let selectedGalleryCategory = 'Semua';
+  let publicGalleryItems = [];
+  let lightboxItems = [];
+  let lightboxIndex = 0;
 
   const $ = (selector, parent = document) => parent.querySelector(selector);
   const $$ = (selector, parent = document) => Array.from(parent.querySelectorAll(selector));
@@ -97,7 +101,7 @@
     }
     const symbols = ['↗', '⌑', '⌂', '✳'];
     const services = siteData.services;
-    grid.innerHTML = services.map((service, index) => `<a class="service-card" href="#service-detail" data-service-id="${escapeHtml(service.id)}"><span class="service-icon" aria-hidden="true">${symbols[index]}</span><span class="service-card-bottom"><span class="service-number">LAYANAN ${String(index + 1).padStart(2, '0')}</span><strong>${escapeHtml(service.name)}</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>`).join('') + '<a class="service-card service-card-featured" href="#kontak" data-service-contact><span class="service-icon" aria-hidden="true">✳</span><span class="service-card-bottom"><span class="service-number">KAMI SIAP MEMBANTU</span><strong>Belum tahu harus mulai dari mana?</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>';
+    grid.innerHTML = services.map((service, index) => `<a class="service-card" href="#layanan" data-service-id="${escapeHtml(service.id)}"><span class="service-icon" aria-hidden="true">${symbols[index]}</span><span class="service-card-bottom"><span class="service-number">LAYANAN ${String(index + 1).padStart(2, '0')}</span><strong>${escapeHtml(service.name)}</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>`).join('') + '<a class="service-card service-card-featured" href="#kontak" data-service-contact><span class="service-icon" aria-hidden="true">✳</span><span class="service-card-bottom"><span class="service-number">KAMI SIAP MEMBANTU</span><strong>Belum tahu harus mulai dari mana?</strong><span class="service-arrow" aria-hidden="true">↗</span></span></a>';
   }
 
   function renderPotentials() {
@@ -126,24 +130,72 @@
 
   function renderGallery() {
     const column = $('.gallery-column');
-    if (!column || !Array.isArray(siteData.gallery)) return;
-    if (!siteData.gallery.length) {
+    if (!column) return;
+    const items = Array.isArray(siteData.gallery) ? siteData.gallery : [];
+    const mainButton = $('.gallery-main', column);
+    if (!items.length) {
       if (publicDataLoaded) {
-        $('.gallery-main', column).hidden = true;
-        $('.gallery-thumbs', column).innerHTML = '<span class="gallery-more">Galeri desa sedang disiapkan.</span>';
+        mainButton.hidden = true;
+        $('.gallery-thumbs', column).innerHTML = '<span class="gallery-more">Belum ada dokumentasi yang dipublikasikan.</span>';
       }
+      renderPublicGallery();
       return;
     }
-    const items = siteData.gallery;
     const mediaPreview = (item, className) => item.mediaType === 'video'
       ? `<span class="${className} gallery-video-preview" aria-hidden="true">▶</span>`
-      : `<img class="${className}" src="${escapeHtml(item.mediaUrl)}" alt="${escapeHtml(item.altText || item.title)}" loading="lazy">`;
+      : `<img class="${className}" data-gallery-image src="${escapeHtml(item.mediaUrl)}" alt="${escapeHtml(item.altText || item.title)}" loading="lazy">`;
     const main = items[0];
-    const mainButton = $('.gallery-main', column);
+    mainButton.hidden = false;
     mainButton.dataset.galleryId = main.id;
     mainButton.innerHTML = `${mediaPreview(main, '')}<span class="gallery-caption"><span>${escapeHtml(main.title)}</span><span class="gallery-play" aria-hidden="true">${main.mediaType === 'video' ? '▶' : '↗'}</span></span>`;
     const thumbs = $('.gallery-thumbs', column);
     thumbs.innerHTML = items.slice(1).map((item) => `<button class="gallery-thumb gallery-open" type="button" data-gallery-id="${escapeHtml(item.id)}" aria-label="Buka ${escapeHtml(item.title)}">${mediaPreview(item, '')}</button>`).join('');
+    setupGalleryImageFallbacks(column);
+    renderPublicGallery();
+  }
+
+  function setupGalleryImageFallbacks(parent = document) {
+    $$('[data-gallery-image]', parent).forEach((image) => {
+      const failImage = () => {
+        image.hidden = true;
+        image.closest('.public-gallery-image')?.classList.add('is-unavailable');
+        image.closest('.public-gallery-image')?.querySelector('.gallery-photo-fallback')?.removeAttribute('hidden');
+        image.closest('.gallery-main, .gallery-thumb')?.classList.add('is-unavailable');
+      };
+      image.addEventListener('error', failImage, { once: true });
+      if (image.complete && image.naturalWidth === 0) failImage();
+    });
+  }
+
+  function renderPublicGallery() {
+    const grid = $('#public-gallery-grid');
+    if (!grid) return;
+    const allPhotos = (Array.isArray(siteData.gallery) ? siteData.gallery : []).filter((item) => item.mediaType === 'image');
+    publicGalleryItems = selectedGalleryCategory === 'Semua'
+      ? allPhotos
+      : allPhotos.filter((item) => item.category === selectedGalleryCategory);
+    grid.innerHTML = publicGalleryItems.map((item, index) => `<article class="public-gallery-card">
+      <button class="public-gallery-open gallery-open" type="button" data-gallery-id="${escapeHtml(item.id)}" data-gallery-page-index="${index}" aria-label="Buka foto ${escapeHtml(item.title)}">
+        <span class="public-gallery-image"><img data-gallery-image src="${escapeHtml(item.mediaUrl)}" alt="${escapeHtml(item.altText || item.title)}" loading="lazy"><span class="gallery-photo-fallback" hidden>Foto tidak dapat dimuat</span><span class="gallery-zoom" aria-hidden="true">↗</span></span>
+        <span class="public-gallery-card-copy"><span class="public-gallery-meta"><span>${escapeHtml(item.category || 'Lainnya')}</span>${item.date ? `<time datetime="${escapeHtml(item.date)}">${escapeHtml(formatDate(item.date, { day: 'numeric', month: 'short', year: 'numeric' }))}</time>` : ''}</span>
+          <strong>${escapeHtml(item.title)}</strong>${item.description ? `<span class="public-gallery-description">${escapeHtml(item.description)}</span>` : ''}</span>
+      </button>
+    </article>`).join('');
+    setupGalleryImageFallbacks(grid);
+
+    const empty = $('#public-gallery-empty');
+    const loading = $('#public-gallery-loading');
+    if (loading) loading.hidden = publicDataLoaded;
+    if (empty) {
+      empty.hidden = !publicDataLoaded || publicGalleryItems.length > 0;
+      if (publicDataLoaded && allPhotos.length === 0) {
+        $('#public-gallery-empty-title').textContent = 'Dokumentasi sedang disiapkan';
+        $('#public-gallery-empty-copy').textContent = 'Foto kegiatan dan suasana Desa Setiawangi akan ditampilkan setelah dokumentasi terverifikasi ditambahkan.';
+      } else if (publicDataLoaded) {
+        $('#public-gallery-empty-title').textContent = 'Belum ada foto pada kategori ini';
+        $('#public-gallery-empty-copy').textContent = 'Pilih kategori lain untuk melihat dokumentasi yang tersedia.';
+      }
+    }
   }
 
   const detailDialog = $('#content-dialog');
@@ -175,6 +227,59 @@
     const name = service?.name || String(input || 'Layanan desa');
     const content = service ? `<p>${escapeHtml(service.description || '')}</p><p><strong>Persyaratan</strong><br>${escapeHtml(service.requirements || 'Hubungi kantor desa untuk memastikan persyaratan.')}</p><p><strong>Prosedur</strong><br>${escapeHtml(service.procedure || 'Hubungi kantor desa untuk mengetahui alur layanan.')}</p><p><strong>Waktu pelayanan</strong><br>${escapeHtml(service.serviceHours || '[Jam pelayanan resmi]')}</p><p><strong>Kontak petugas</strong><br>${escapeHtml(service.contact || '[Kontak petugas]')}</p>` : `<p>Informasi persyaratan dan prosedur <strong>${escapeHtml(name)}</strong> dapat diperoleh melalui kantor desa.</p><ul><li>Pastikan jenis layanan tersedia di desa.</li><li>Hubungi petugas untuk memastikan syarat dan dokumen terbaru.</li><li>Datang pada jam pelayanan yang berlaku.</li></ul><p>Rincian ini adalah contoh. Lengkapi dengan SOP dan kontak resmi desa sebelum dipublikasikan.</p>`;
     showDialog(name, content);
+  }
+
+  function showLightboxItem() {
+    const item = lightboxItems[lightboxIndex];
+    if (!item) return;
+    const image = $('#lightbox-image');
+    const video = $('#lightbox-video');
+    const fallback = $('#lightbox-image-fallback');
+    const isVideo = item.mediaType === 'video';
+    fallback.hidden = true;
+    if (isVideo) {
+      image.hidden = true;
+      image.removeAttribute('src');
+      video.hidden = false;
+      video.src = item.mediaUrl;
+      video.setAttribute('aria-label', item.altText || item.title);
+      video.load();
+    } else {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      video.hidden = true;
+      image.hidden = false;
+      image.alt = item.altText || item.title;
+      image.onerror = () => { image.hidden = true; fallback.hidden = false; };
+      image.src = item.mediaUrl;
+    }
+    $('#lightbox-title').textContent = item.title || 'Galeri Desa Setiawangi';
+    const details = [item.category, item.date ? formatDate(item.date, { day: 'numeric', month: 'long', year: 'numeric' }) : '', item.description].filter(Boolean);
+    $('#lightbox-description').textContent = details.join(' · ');
+    $('#lightbox-prev').hidden = lightboxItems.length < 2;
+    $('#lightbox-next').hidden = lightboxItems.length < 2;
+  }
+
+  function openLightbox(items, index) {
+    lightboxItems = items;
+    lightboxIndex = Math.max(0, index);
+    if (!lightboxItems.length) return;
+    showLightboxItem();
+    $('#lightbox-dialog').showModal();
+    document.body.classList.add('dialog-open');
+  }
+
+  function setupOrganizationPhotoFallbacks() {
+    $$('[data-org-photo]').forEach((image) => {
+      const failImage = () => {
+        image.hidden = true;
+        const fallback = image.parentElement.querySelector('.org-avatar-fallback');
+        if (fallback) fallback.hidden = false;
+      };
+      image.addEventListener('error', failImage, { once: true });
+      if (image.complete && image.naturalWidth === 0) failImage();
+    });
   }
 
   function setupNavigation() {
@@ -323,32 +428,25 @@
     });
 
     const lightbox = $('#lightbox-dialog');
-    const image = $('#lightbox-image');
-    const video = $('#lightbox-video');
-    const caption = $('#lightbox-caption');
-    $('.gallery-column')?.addEventListener('click', (event) => {
+    const openGalleryItem = (event) => {
       const button = event.target.closest('.gallery-open');
       if (!button) return;
-      const item = siteData.gallery.find((entry) => entry.id === button.dataset.galleryId) || siteData.gallery[0];
-      const source = button.dataset.fullImage || item?.mediaUrl || 'assets/galeri-desa.jpg';
-      const isVideo = item?.mediaType === 'video' && !button.dataset.fullImage;
-      if (isVideo) {
-        image.hidden = true;
-        video.hidden = false;
-        video.src = source;
-        video.setAttribute('aria-label', item.altText || item.title);
-        video.load();
-      } else {
-        video.pause(); video.removeAttribute('src'); video.load(); video.hidden = true;
-        image.hidden = false; image.src = source;
-        image.alt = item?.altText || button.getAttribute('aria-label') || 'Foto suasana desa';
-      }
-      caption.textContent = item?.title ? `${item.title} · Galeri desa` : 'Galeri suasana desa · Foto contoh, ganti dengan dokumentasi resmi';
-      lightbox.showModal();
-      document.body.classList.add('dialog-open');
-    });
+      const items = button.hasAttribute('data-gallery-page-index') ? publicGalleryItems : siteData.gallery;
+      const index = items.findIndex((entry) => entry.id === button.dataset.galleryId);
+      if (index < 0) return;
+      openLightbox(items, index);
+    };
+    $('.gallery-column')?.addEventListener('click', openGalleryItem);
+    $('#public-gallery-grid')?.addEventListener('click', openGalleryItem);
     $('.lightbox-close')?.addEventListener('click', () => lightbox.close());
-    lightbox?.addEventListener('close', () => { video.pause(); document.body.classList.remove('dialog-open'); });
+    $('#lightbox-prev')?.addEventListener('click', () => { lightboxIndex = (lightboxIndex - 1 + lightboxItems.length) % lightboxItems.length; showLightboxItem(); });
+    $('#lightbox-next')?.addEventListener('click', () => { lightboxIndex = (lightboxIndex + 1) % lightboxItems.length; showLightboxItem(); });
+    lightbox?.addEventListener('keydown', (event) => {
+      if (lightboxItems.length < 2) return;
+      if (event.key === 'ArrowLeft') { event.preventDefault(); $('#lightbox-prev').click(); }
+      if (event.key === 'ArrowRight') { event.preventDefault(); $('#lightbox-next').click(); }
+    });
+    lightbox?.addEventListener('close', () => { $('#lightbox-video').pause(); document.body.classList.remove('dialog-open'); });
     lightbox?.addEventListener('click', (event) => { if (event.target === lightbox) lightbox.close(); });
   }
 
@@ -368,6 +466,14 @@
     });
   }
 
+  function setupGalleryFilters() {
+    $$('.gallery-filter').forEach((button) => button.addEventListener('click', () => {
+      selectedGalleryCategory = button.dataset.galleryFilter;
+      $$('.gallery-filter').forEach((item) => item.classList.toggle('is-selected', item === button));
+      renderPublicGallery();
+    }));
+  }
+
   function start() {
     const year = $('#current-year');
     if (year) year.textContent = String(new Date().getFullYear());
@@ -378,6 +484,8 @@
     setupNavigation();
     setupDialogs();
     setupFilters();
+    setupGalleryFilters();
+    setupOrganizationPhotoFallbacks();
     fetch('/api/site', { headers: { Accept: 'application/json' } })
       .then((response) => { if (!response.ok) throw new Error('Data website belum tersedia.'); return response.json(); })
       .then((data) => {
@@ -391,7 +499,11 @@
         renderGallery();
         setupHero();
       })
-      .catch(() => setupHero());
+      .catch(() => {
+        publicDataLoaded = true;
+        renderGallery();
+        setupHero();
+      });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
