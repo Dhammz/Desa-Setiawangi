@@ -32,6 +32,8 @@ npm run admin:reset -- NAMA_PENGGUNA
 
 Ganti `NAMA_PENGGUNA` dengan username admin. Terminal akan meminta password baru dua kali tanpa menampilkannya, lalu mengakhiri semua sesi akun itu. Perintah ini hanya mengubah `data/desa.sqlite` lokal, bukan database Neon di Vercel.
 
+Untuk mereset admin PostgreSQL di Neon, atur `DATABASE_URL` dari secret manager lalu jalankan `npm run admin:reset -- --remote NAMA_PENGGUNA`. Untuk membuat backup SQLite lokal beserta unggahan, jalankan `npm run backup:local`; atur `BACKUP_DIR` untuk menyimpan hasil di lokasi lain. Lihat [panduan keamanan](SECURITY.md) untuk jadwal backup, keamanan deploy, dan pemulihan insiden.
+
 ## Deploy multi-service ke Vercel
 
 `vercel.json` menyiapkan dua service: frontend Vite di `web/` dan backend Node.js di `backend/`. Di pengaturan Vercel, pilih framework project **Services**. Services masih berstatus Beta di dokumentasi Vercel.
@@ -55,7 +57,7 @@ Script membaca `data/desa.sqlite`, menyalin pengguna, konten, pengaturan, dan au
 - Pencarian berita, filter kategori, detail berita/layanan/potensi, dan galeri foto.
 - Hero responsif memakai utilitas Tailwind CSS dan model wilayah 3D Three.js dari poligon GeoJSON Setiawangi yang diberikan. Permukaan model memakai tile peta OpenStreetMap dengan atribusi, serta pin interaktif Pusat Pemukiman dan Curug Tonjong.
 - Build frontend menghasilkan `tailwind.css` dan `hero-map.bundle.js`. Untuk memperbarui keduanya secara lokal, jalankan `npm install` lalu `npm run build` dari folder `web/`; Vercel menjalankan build service frontend saat deployment.
-- Dashboard dengan login, sesi tersimpan, pembatasan peran dan percobaan login, serta jejak audit.
+- Dashboard dengan login bcrypt, sesi aman, pembatasan peran dan percobaan login, rate limit API, serta jejak audit.
 - CRUD berita, halaman profil/pemerintahan, agenda, layanan, potensi, dan galeri; pengaturan identitas, kontak, kanal sosial, hero; pengelolaan pengguna dan peran.
 - Media diperiksa berdasarkan ukuran, tipe, dan tanda tangan file.
 

@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
+import bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
 import { put as putBlob } from '@vercel/blob';
 import { handleUpload as handleBlobUpload } from '@vercel/blob/client';
@@ -22,8 +24,11 @@ const MAX_JSON_BYTES = 256 * 1024;
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 const SESSION_COOKIE = 'desa_session';
+const BCRYPT_COST = 12;
+const BCRYPT_PREFIX = 'bcrypt-sha256$';
 const roles = new Set(['super_admin', 'content_admin', 'editor', 'service_officer']);
-const loginAttempts = new Map();
+const apiRateLimits = new Map();
+let apiRequestCount = 0;
 const usePostgres = Boolean(process.env.DATABASE_URL);
 
 if (process.env.VERCEL === '1' && !usePostgres) throw new Error('DATABASE_URL wajib diatur untuk deploy Vercel.');
@@ -135,25 +140,59 @@ await db.exec(`
 const nowIso = () => new Date().toISOString();
 const countUsers = async () => Number((await db.prepare('SELECT COUNT(*) AS count FROM users').get()).count);
 
-function hashPassword(password) {
-  const salt = randomBytes(16);
-  const derived = scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
-  return `${salt.toString('hex')}.${derived.toString('hex')}`;
+function bcryptInput(password) {
+  // Hash first so bcrypt's 72-byte input limit never truncates long passphrases.
+  return `desa-password:${createHash('sha256').update(String(password), 'utf8').digest('base64')}`;
 }
 
-function verifyPassword(password, stored) {
-  const [saltHex, hashHex] = String(stored || '').split('.');
-  if (!saltHex || !hashHex) return false;
+async function hashPassword(password) {
+  return `${BCRYPT_PREFIX}${await bcrypt.hash(bcryptInput(password), BCRYPT_COST)}`;
+}
+
+function isBcryptHash(stored) {
+  return String(stored || '').startsWith(BCRYPT_PREFIX) || /^\$2[aby]\$\d\d\$/.test(String(stored || ''));
+}
+
+async function verifyPassword(password, stored) {
+  const value = String(stored || '');
+  let bcryptHash = DUMMY_PASSWORD_HASH.slice(BCRYPT_PREFIX.length);
+  let bcryptValue = bcryptInput(password);
+  let legacySalt = DUMMY_SCRYPT_SALT;
+  let legacyHash = DUMMY_SCRYPT_HASH;
+
+  if (value.startsWith(BCRYPT_PREFIX)) {
+    bcryptHash = value.slice(BCRYPT_PREFIX.length);
+  } else if (/^\$2[aby]\$\d\d\$/.test(value)) {
+    bcryptHash = value;
+    bcryptValue = String(password);
+  } else {
+    // Accept the original scrypt format for existing accounts; successful logins
+    // are upgraded to bcrypt below. Always perform both hash checks so a legacy
+    // account does not make username enumeration easier through timing.
+    const [saltHex, hashHex] = value.split('.');
+    if (/^[0-9a-f]{32}$/i.test(saltHex || '') && /^[0-9a-f]{128}$/i.test(hashHex || '')) {
+      legacySalt = Buffer.from(saltHex, 'hex');
+      legacyHash = Buffer.from(hashHex, 'hex');
+    }
+  }
+
   try {
-    const expected = Buffer.from(hashHex, 'hex');
-    const actual = scryptSync(password, Buffer.from(saltHex, 'hex'), expected.length, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
-    return expected.length === actual.length && timingSafeEqual(expected, actual);
+    const [bcryptMatches, legacyMatches] = await Promise.all([
+      bcrypt.compare(bcryptValue, bcryptHash),
+      Promise.resolve().then(() => {
+        const actual = scryptSync(password, legacySalt, legacyHash.length, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+        return legacyHash.length === actual.length && timingSafeEqual(legacyHash, actual);
+      })
+    ]);
+    return bcryptMatches || legacyMatches;
   } catch {
     return false;
   }
 }
 
-const DUMMY_PASSWORD_HASH = hashPassword(randomBytes(24).toString('hex'));
+const DUMMY_PASSWORD_HASH = `${BCRYPT_PREFIX}${await bcrypt.hash(bcryptInput(randomBytes(24).toString('hex')), BCRYPT_COST)}`;
+const DUMMY_SCRYPT_SALT = randomBytes(16);
+const DUMMY_SCRYPT_HASH = scryptSync(randomBytes(24).toString('hex'), DUMMY_SCRYPT_SALT, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
 
 async function createUser({ name, username, password, role = 'super_admin' }) {
   const normalizedUsername = String(username || '').trim().toLowerCase();
@@ -165,7 +204,7 @@ async function createUser({ name, username, password, role = 'super_admin' }) {
     username: normalizedUsername, role, created_at: nowIso()
   };
   await db.prepare('INSERT INTO users (id,name,username,password_hash,role,active,created_at) VALUES (?,?,?,?,?,1,?)')
-    .run(user.id, user.name, user.username, hashPassword(password), role, user.created_at);
+    .run(user.id, user.name, user.username, await hashPassword(password), role, user.created_at);
   return user;
 }
 
@@ -266,8 +305,13 @@ function userView(user) {
 }
 
 function requestIp(req) {
-  const forwarded = process.env.VERCEL ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+  const candidate = process.env.VERCEL ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+  const forwarded = isIP(candidate) ? candidate : '';
   return forwarded || req.socket.remoteAddress || 'unknown';
+}
+
+function sessionTokenHash(token) {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
 function isLoopback(req) {
@@ -280,7 +324,10 @@ function cookieValue(req, name) {
   for (const item of cookies) {
     const separator = item.indexOf('=');
     if (separator < 0) continue;
-    if (item.slice(0, separator).trim() === name) return decodeURIComponent(item.slice(separator + 1).trim());
+    if (item.slice(0, separator).trim() === name) {
+      try { return decodeURIComponent(item.slice(separator + 1).trim()); }
+      catch { return ''; }
+    }
   }
   return '';
 }
@@ -296,17 +343,25 @@ function makeCookie(req, token, ageSeconds = SESSION_MAX_AGE / 1000) {
 async function currentSession(req) {
   const token = cookieValue(req, SESSION_COOKIE);
   if (!token) return null;
-  const record = await db.prepare('SELECT user_id AS userId,csrf,expires_at AS expiresAt FROM sessions WHERE token=?').get(token);
+  const tokenHash = sessionTokenHash(token);
+  let record = await db.prepare('SELECT user_id AS userId,csrf,expires_at AS expiresAt FROM sessions WHERE token=?').get(tokenHash);
+  if (!record) {
+    // Upgrade sessions created before tokens were hashed at rest.
+    record = await db.prepare('SELECT user_id AS userId,csrf,expires_at AS expiresAt FROM sessions WHERE token=?').get(token);
+    if (record) {
+      await db.prepare('UPDATE sessions SET token=? WHERE token=?').run(tokenHash, token);
+    }
+  }
   if (!record || Date.parse(record.expiresAt) < Date.now()) {
-    if (record) await db.prepare('DELETE FROM sessions WHERE token=?').run(token);
+    if (record) await db.prepare('DELETE FROM sessions WHERE token=?').run(tokenHash);
     return null;
   }
   const user = await db.prepare('SELECT id,name,username,role,active FROM users WHERE id = ?').get(record.userId);
   if (!user || !user.active) {
-    await db.prepare('DELETE FROM sessions WHERE token=?').run(token);
+    await db.prepare('DELETE FROM sessions WHERE token=?').run(tokenHash);
     return null;
   }
-  return { token, csrf: record.csrf, user };
+  return { tokenHash, csrf: record.csrf, user };
 }
 
 async function requireAuth(req) {
@@ -585,43 +640,60 @@ async function setupSession(req, res, user) {
   const token = randomBytes(32).toString('base64url');
   const csrf = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + SESSION_MAX_AGE).toISOString();
-  await db.prepare('INSERT INTO sessions (token,user_id,csrf,expires_at) VALUES (?,?,?,?)').run(token, user.id, csrf, expiresAt);
+  await db.prepare('INSERT INTO sessions (token,user_id,csrf,expires_at) VALUES (?,?,?,?)').run(sessionTokenHash(token), user.id, csrf, expiresAt);
   res.setHeader('Set-Cookie', makeCookie(req, token));
   return { authenticated: true, user: userView(user), csrf, clientUploads: process.env.VERCEL === '1' };
 }
 
 async function tooManyLogins(ip) {
-  if (usePostgres) {
-    const record = await db.prepare('SELECT count,until_at AS untilAt FROM login_attempts WHERE ip=?').get(ip);
-    return Boolean(record && Number(record.count) >= 6 && Number(record.untilAt) > Date.now());
-  }
-  const record = loginAttempts.get(ip);
-  return record && record.count >= 6 && record.until > Date.now();
+  const record = await db.prepare('SELECT count,until_at AS untilAt FROM login_attempts WHERE ip=?').get(ip);
+  return Boolean(record && Number(record.count) >= 6 && Number(record.untilAt) > Date.now());
 }
 
 async function recordFailedLogin(ip) {
-  if (usePostgres) {
-    const now = Date.now();
-    const until = now + 15 * 60 * 1000;
-    await db.prepare('DELETE FROM login_attempts WHERE until_at < ?').run(now);
-    await db.prepare(`INSERT INTO login_attempts (ip,count,until_at) VALUES (?,1,?)
-      ON CONFLICT(ip) DO UPDATE SET
-        count=CASE WHEN login_attempts.until_at < ? THEN 1 ELSE login_attempts.count+1 END,
-        until_at=CASE WHEN login_attempts.until_at < ? THEN ? ELSE login_attempts.until_at END`)
-      .run(ip, until, now, now, until);
-    return;
-  }
-  const record = loginAttempts.get(ip);
-  if (!record || record.until < Date.now()) loginAttempts.set(ip, { count: 1, until: Date.now() + 15 * 60 * 1000 });
-  else record.count += 1;
+  const now = Date.now();
+  const until = now + 15 * 60 * 1000;
+  await db.prepare('DELETE FROM login_attempts WHERE until_at < ?').run(now);
+  await db.prepare(`INSERT INTO login_attempts (ip,count,until_at) VALUES (?,1,?)
+    ON CONFLICT(ip) DO UPDATE SET
+      count=CASE WHEN login_attempts.until_at < ? THEN 1 ELSE login_attempts.count+1 END,
+      until_at=CASE WHEN login_attempts.until_at < ? THEN ? ELSE login_attempts.until_at END`)
+    .run(ip, until, now, now, until);
 }
 
 async function clearFailedLogin(ip) {
-  if (usePostgres) await db.prepare('DELETE FROM login_attempts WHERE ip=?').run(ip);
-  else loginAttempts.delete(ip);
+  await db.prepare('DELETE FROM login_attempts WHERE ip=?').run(ip);
 }
 
 function apiPath(pathname) { return pathname.startsWith('/api/'); }
+
+function allowApiRequest(req, res) {
+  const now = Date.now();
+  const ip = requestIp(req);
+  const limit = 180;
+  const windowMs = 60 * 1000;
+  let record = apiRateLimits.get(ip);
+
+  if (!record || record.until <= now) {
+    if (apiRateLimits.size >= 20_000) {
+      const oldestIp = apiRateLimits.keys().next().value;
+      if (oldestIp) apiRateLimits.delete(oldestIp);
+    }
+    record = { count: 1, until: now + windowMs };
+    apiRateLimits.set(ip, record);
+  } else if (record.count >= limit) {
+    const retryAfter = Math.max(1, Math.ceil((record.until - now) / 1000));
+    json(res, 429, { error: 'Terlalu banyak permintaan. Coba lagi sebentar.' }, { 'Retry-After': String(retryAfter) });
+    return false;
+  } else {
+    record.count += 1;
+  }
+
+  if (++apiRequestCount % 256 === 0) {
+    for (const [key, value] of apiRateLimits) if (value.until <= now) apiRateLimits.delete(key);
+  }
+  return true;
+}
 
 async function handleBlobClientUpload(req, res) {
   if (!process.env.BLOB_READ_WRITE_TOKEN) throw new HttpError(503, 'Vercel Blob belum terhubung ke service API.');
@@ -727,15 +799,23 @@ async function handleApi(req, res, url) {
     if (await tooManyLogins(ip)) throw new HttpError(429, 'Terlalu banyak percobaan masuk. Coba lagi setelah 15 menit.');
     const input = await readJson(req);
     const username = textField(input.username, 40).toLowerCase();
-    if (String(input.password || '').length > 256) throw new HttpError(401, 'Nama pengguna atau kata sandi tidak cocok.');
+    if (String(input.password || '').length > 256) {
+      await recordFailedLogin(ip);
+      await audit(null, 'auth.login_failed', 'auth');
+      throw new HttpError(401, 'Nama pengguna atau kata sandi tidak cocok.');
+    }
     const user = await db.prepare('SELECT id,name,username,role,active,password_hash FROM users WHERE username=?').get(username);
-    const passwordMatches = verifyPassword(String(input.password || ''), user?.password_hash || DUMMY_PASSWORD_HASH);
+    const passwordMatches = await verifyPassword(String(input.password || ''), user?.password_hash || DUMMY_PASSWORD_HASH);
     const valid = Boolean(user && user.active && passwordMatches);
     if (!valid) {
       await recordFailedLogin(ip);
+      await audit(null, 'auth.login_failed', 'auth');
       throw new HttpError(401, 'Nama pengguna atau kata sandi tidak cocok.');
     }
     await clearFailedLogin(ip);
+    if (!isBcryptHash(user.password_hash)) {
+      await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await hashPassword(String(input.password || '')), user.id);
+    }
     await audit(user.id, 'auth.login', 'users', user.id);
     return json(res, 200, await setupSession(req, res, user));
   }
@@ -743,7 +823,7 @@ async function handleApi(req, res, url) {
   const session = await requireAuth(req);
   if (req.method === 'POST' && pathname === '/api/admin/logout') {
     requireCsrf(req, session);
-    await db.prepare('DELETE FROM sessions WHERE token=?').run(session.token);
+    await db.prepare('DELETE FROM sessions WHERE token=?').run(session.tokenHash);
     await audit(session.user.id, 'auth.logout', 'users', session.user.id);
     return json(res, 200, { authenticated: false }, { 'Set-Cookie': makeCookie(req, '', 0) });
   }
@@ -997,7 +1077,10 @@ async function handleApi(req, res, url) {
       }
       await db.prepare('UPDATE users SET name=?,role=?,active=? WHERE id=?').run(textField(input.name, 80, existing.name) || existing.name, input.role || existing.role, active, id);
       if (input.password) {
-        await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(input.password), id);
+        await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await hashPassword(input.password), id);
+      }
+      if (input.password || active !== Number(existing.active) || (input.role && input.role !== existing.role)) {
+        await db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
       }
       const item = await db.prepare('SELECT id,name,username,role,active,created_at AS createdAt FROM users WHERE id=?').get(id);
       await audit(session.user.id, 'user.updated', 'users', id);
@@ -1097,7 +1180,10 @@ const server = http.createServer(async (req, res) => {
   securityHeaders(res, req);
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    if (apiPath(url.pathname)) await handleApi(req, res, url);
+    if (apiPath(url.pathname)) {
+      if (!allowApiRequest(req, res)) return;
+      await handleApi(req, res, url);
+    }
     else await serveStatic(req, res, url.pathname);
   } catch (error) {
     if (res.headersSent) { res.destroy(); return; }

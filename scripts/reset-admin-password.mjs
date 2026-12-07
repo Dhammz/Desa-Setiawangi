@@ -2,19 +2,26 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes, scryptSync } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { Pool } from 'pg';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SQLITE_PATH = path.resolve(process.env.SQLITE_PATH || path.join(ROOT, 'data', 'desa.sqlite'));
 const args = process.argv.slice(2);
-const generatePassword = args[0] === '--generate';
-const username = String(args[generatePassword ? 1 : 0] || '').trim().toLowerCase();
+let index = 0;
+const remote = args[index] === '--remote';
+if (remote) index += 1;
+const generatePassword = args[index] === '--generate';
+if (generatePassword) index += 1;
+const username = String(args[index] || '').trim().toLowerCase();
 
 if (!/^[a-z0-9._-]{3,40}$/.test(username)) {
-  console.error('Pemakaian: npm run admin:reset -- [--generate] NAMA_PENGGUNA');
+  console.error('Pemakaian: npm run admin:reset -- [--remote] [--generate] NAMA_PENGGUNA');
   process.exit(1);
 }
-if (!existsSync(SQLITE_PATH)) throw new Error(`Database lokal tidak ditemukan: ${SQLITE_PATH}`);
+if (remote && !process.env.DATABASE_URL) throw new Error('Set DATABASE_URL ke database PostgreSQL yang akan dipulihkan.');
+if (!remote && !existsSync(SQLITE_PATH)) throw new Error(`Database lokal tidak ditemukan: ${SQLITE_PATH}`);
 
 function readSecret(prompt) {
   const stdin = process.stdin;
@@ -52,10 +59,9 @@ function readSecret(prompt) {
   });
 }
 
-function hashPassword(password) {
-  const salt = randomBytes(16);
-  const derived = scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
-  return `${salt.toString('hex')}.${derived.toString('hex')}`;
+async function hashPassword(password) {
+  const bcryptInput = `desa-password:${createHash('sha256').update(password, 'utf8').digest('base64')}`;
+  return `bcrypt-sha256$${await bcrypt.hash(bcryptInput, 12)}`;
 }
 
 const password = generatePassword
@@ -67,22 +73,55 @@ if (!generatePassword) {
   if (password !== confirmation) throw new Error('Password tidak cocok; tidak ada perubahan yang disimpan.');
 }
 
-const db = new DatabaseSync(SQLITE_PATH, { timeout: 5000 });
-try {
-  const account = db.prepare("SELECT id FROM users WHERE username=? AND role='super_admin' AND active=1").get(username);
-  if (!account) throw new Error(`Admin super aktif dengan nama pengguna "${username}" tidak ditemukan di database lokal.`);
-
-  db.exec('BEGIN IMMEDIATE');
+const passwordHash = await hashPassword(password);
+const now = new Date().toISOString();
+if (remote) {
+  const pg = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
   try {
-    db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(password), account.id);
-    db.prepare('DELETE FROM sessions WHERE user_id=?').run(account.id);
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
+    const client = await pg.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query("SELECT id FROM users WHERE username=$1 AND role='super_admin' AND active=1", [username]);
+      const account = result.rows[0];
+      if (!account) throw new Error(`Admin super aktif dengan nama pengguna "${username}" tidak ditemukan di PostgreSQL.`);
+
+      await client.query('UPDATE users SET password_hash=$1 WHERE id=$2', [passwordHash, account.id]);
+      await client.query('DELETE FROM sessions WHERE user_id=$1', [account.id]);
+      await client.query('INSERT INTO audit_logs (id,user_id,action,entity_type,entity_id,created_at) VALUES ($1,$2,$3,$4,$5,$6)', [
+        randomUUID(), account.id, 'user.password_reset', 'users', account.id, now
+      ]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    console.log(`Password akun admin "${username}" di PostgreSQL berhasil diganti. Semua sesi telah diakhiri.`);
+  } finally {
+    await pg.end();
   }
-  console.log(`Password akun admin "${username}" di database lokal berhasil diganti. Silakan masuk kembali.`);
-  if (generatePassword) console.log(`Password baru: ${password}`);
-} finally {
-  db.close();
+} else {
+  const db = new DatabaseSync(SQLITE_PATH, { timeout: 5000 });
+  try {
+    const account = db.prepare("SELECT id FROM users WHERE username=? AND role='super_admin' AND active=1").get(username);
+    if (!account) throw new Error(`Admin super aktif dengan nama pengguna "${username}" tidak ditemukan di database lokal.`);
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(passwordHash, account.id);
+      db.prepare('DELETE FROM sessions WHERE user_id=?').run(account.id);
+      db.prepare('INSERT INTO audit_logs (id,user_id,action,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?)')
+        .run(randomUUID(), account.id, 'user.password_reset', 'users', account.id, now);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    console.log(`Password akun admin "${username}" di database lokal berhasil diganti. Semua sesi telah diakhiri.`);
+  } finally {
+    db.close();
+  }
 }
+
+if (generatePassword) console.log(`Password baru: ${password}`);

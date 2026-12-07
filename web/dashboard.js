@@ -197,7 +197,7 @@
   }
 
   function auditAction(action) {
-    return ({ 'post.created':'Berita dibuat','post.updated':'Berita diperbarui','post.deleted':'Berita dihapus','event.created':'Agenda ditambahkan','event.updated':'Agenda diperbarui','event.deleted':'Agenda dihapus','settings.updated':'Tampilan website diperbarui','media.uploaded':'Media diunggah','auth.login':'Masuk ke dashboard','user.created':'Akun pengguna dibuat','user.updated':'Peran atau akun diperbarui' })[action] || action.replaceAll('.', ' ');
+    return ({ 'post.created':'Berita dibuat','post.updated':'Berita diperbarui','post.deleted':'Berita dihapus','event.created':'Agenda ditambahkan','event.updated':'Agenda diperbarui','event.deleted':'Agenda dihapus','service.created':'Layanan ditambahkan','service.updated':'Layanan diperbarui','service.deleted':'Layanan dihapus','page.created':'Halaman ditambahkan','page.updated':'Halaman diperbarui','page.deleted':'Halaman dihapus','gallery.created':'Galeri ditambahkan','gallery.updated':'Galeri diperbarui','gallery.deleted':'Galeri dihapus','potential.created':'Potensi ditambahkan','potential.updated':'Potensi diperbarui','potential.deleted':'Potensi dihapus','settings.updated':'Tampilan website diperbarui','media.uploaded':'Media diunggah','auth.login':'Masuk ke dashboard','auth.login_failed':'Login gagal','auth.logout':'Keluar dari dashboard','user.bootstrap':'Admin pertama dibuat','user.created':'Akun pengguna dibuat','user.updated':'Peran atau akun diperbarui','user.deleted':'Akun pengguna dihapus','user.password_reset':'Kata sandi admin direset' })[action] || action.replaceAll('.', ' ');
   }
 
   function renderContent() {

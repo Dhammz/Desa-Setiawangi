@@ -9,10 +9,12 @@
   "scripts": {
     "start": "node backend/server.mjs",
     "migrate:vercel": "node scripts/migrate-to-vercel.mjs",
-    "admin:reset": "node scripts/reset-admin-password.mjs"
+    "admin:reset": "node scripts/reset-admin-password.mjs",
+    "backup:local": "node scripts/backup-sqlite.mjs"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
+    "bcryptjs": "^3.0.3",
     "pg": "^8.23.1"
   },
   "overrides": {
